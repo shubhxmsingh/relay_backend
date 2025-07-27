@@ -72,19 +72,55 @@ const displayTask = async (req, res) => {
         .input('userId', sql.VarChar, userId)
         .query(`  SELECT 
       t.*, 
-      u.FirstName AS GivenByFirstName, 
-      u.LastName AS GivenByLastName,
-      u.email AS GivenByEmail
+      creator.FirstName AS GivenByFirstName, 
+      creator.LastName AS GivenByLastName,
+      creator.email AS GivenByEmail,
+      assigned.FirstName AS FirstName,
+      assigned.LastName AS LastName,
+      assigned.email AS email
     FROM 
       tasks t
     LEFT JOIN 
-      users u ON t.created_by = u.id
+      users creator ON t.created_by = creator.id
+    LEFT JOIN 
+      users assigned ON t.assigned_to = assigned.id
+    WHERE 
+      t.created_by = @userId`);
+  
+      res.json(result.recordset);
+    } catch (err) {
+      console.error('Error fetching tasks:', err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+}
+
+const displayMyTask = async (req, res) => {
+    const userId = req.params.userId;
+
+    try {
+      const pool = await poolPromise;
+      const result = await pool.request()
+        .input('userId', sql.VarChar, userId)
+        .query(`  SELECT 
+      t.*, 
+      creator.FirstName AS GivenByFirstName, 
+      creator.LastName AS GivenByLastName,
+      creator.email AS GivenByEmail,
+      assigned.FirstName AS FirstName,
+      assigned.LastName AS LastName,
+      assigned.email AS email
+    FROM 
+      tasks t
+    LEFT JOIN 
+      users creator ON t.created_by = creator.id
+    LEFT JOIN 
+      users assigned ON t.assigned_to = assigned.id
     WHERE 
       t.assigned_to = @userId`);
   
       res.json(result.recordset);
     } catch (err) {
-      console.error('Error fetching tasks:', err);
+      console.error('Error fetching my tasks:', err);
       res.status(500).json({ error: 'Internal server error' });
     }
 }
@@ -270,6 +306,7 @@ module.exports = {
     createTask, 
     displayData, 
     displayTask,
+    displayMyTask,
     syncTaskToGoogle,
     updateTask,
     deleteTask

@@ -18,4 +18,24 @@ async function sendOTPEmail(to, otp) {
   await transporter.sendMail(mailOptions);
 }
 
-module.exports = { sendOTPEmail };
+async function sendTaskAssignmentEmail(to, taskDetails) {
+  const { taskName, targetDate, assignedBy, assignedDate } = taskDetails;
+  const mailOptions = {
+    from: process.env.GMAIL_USER,
+    to,
+    subject: `New Task Assigned: ${taskName}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; font-size: 1rem; color: #222;">
+        <h2 style="color: #e30613;">You have been assigned a new task!</h2>
+        <p><b>Task Name:</b> ${taskName}</p>
+        <p><b>Target Date:</b> ${targetDate}</p>
+        <p><b>Assigned By:</b> ${assignedBy}</p>
+        <p><b>Date of Assignment:</b> ${assignedDate}</p>
+        <p style="margin-top: 18px;">Get Further more details from the <b>TaskBoard</b> app.</p>
+      </div>
+    `
+  };
+  await transporter.sendMail(mailOptions);
+}
+
+module.exports = { sendOTPEmail, sendTaskAssignmentEmail };

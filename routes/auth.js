@@ -18,6 +18,10 @@ module.exports = (poolPromise) => {
 
     // --- Login Route ---
     router.post('/login', withPool(authController.loginUser));
+    // --- Logout Route ---
+    router.post('/logout', authController.logoutUser);
+    // --- Me Route ---
+    router.get('/me', authController.me);
 
     // --- Change Password Route ---
     router.post('/change-password', withPool(authController.changePassword));

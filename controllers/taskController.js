@@ -1,6 +1,8 @@
 const { Task } = require('../models/taskModels');
 const { sql, poolPromise } = require('../db');
 const GoogleService = require('../services/googleService');
+const { sendOTPEmail, sendTaskAssignmentEmail } = require('../utils/email');
+const { User } = require('../models/userModel');
 
 const createTask = async (req, res) => {
     const {
@@ -26,7 +28,20 @@ const createTask = async (req, res) => {
             task.assigned_to === parseInt(assigned_to)
         );
 
+        // Send assignment email if assigned_to exists
         if (createdTask && assigned_to) {
+            // Get assigned user and creator details
+            const assignedUser = await User.findById(assigned_to);
+            const creatorUser = await User.findById(created_by);
+            if (assignedUser && assignedUser.email) {
+                const mailDetails = {
+                    taskName: createdTask.title,
+                    targetDate: createdTask.target_date ? new Date(createdTask.target_date).toLocaleDateString() : '-',
+                    assignedBy: creatorUser ? `${creatorUser.FirstName} ${creatorUser.LastName}` : 'Unknown',
+                    assignedDate: createdTask.created_at ? new Date(createdTask.created_at).toLocaleDateString() : new Date().toLocaleDateString()
+                };
+                await sendTaskAssignmentEmail(assignedUser.email, mailDetails);
+            }
             // Sync to Google services asynchronously
             GoogleService.syncTaskToGoogle(createdTask.id, createdTask, parseInt(assigned_to))
                 .then(async (syncResults) => {
@@ -41,7 +56,9 @@ const createTask = async (req, res) => {
                     }
                 })
                 .catch(error => {
-                    console.error('Error syncing task to Google:', error);
+                    if (process.env.NODE_ENV !== 'production') {
+                        console.error('Error syncing task to Google:', error);
+                    }
                 });
         }
 
@@ -240,7 +257,9 @@ const updateTask = async (req, res) => {
                 // Always update the database with new Google IDs since we're creating fresh ones
                 await Task.updateGoogleSyncStatus(taskId, true, newGoogleTaskId, newGoogleEventId);
             } catch (error) {
-                console.error('Error updating Google services:', error);
+                if (process.env.NODE_ENV !== 'production') {
+                    console.error('Error updating Google services:', error);
+                }
                 // Don't fail the request if Google sync fails
             }
         }

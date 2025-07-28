@@ -288,6 +288,10 @@ class GoogleService {
             return { success: true };
         } catch (error) {
             console.error('Error deleting Google task:', error);
+            // Only log in development
+            // if (process.env.NODE_ENV !== 'production') {
+            //     console.error('Error deleting Google task:', error);
+            // }
             throw error;
         }
     }

@@ -74,9 +74,35 @@ const loginUser = async (req, res) => {
             JWT_SECRET,
             { expiresIn: '1h' }
         );
-        res.json({ token });
+        res.cookie('token', token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
+            maxAge: 60 * 60 * 1000 // 1 hour
+        });
+        res.json({ success: true });
     } catch (err) {
         res.status(500).json({ message: err.message });
+    }
+};
+
+const logoutUser = (req, res) => {
+    res.clearCookie('token', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
+    });
+    res.json({ success: true });
+};
+
+const me = (req, res) => {
+    const token = req.cookies.token;
+    if (!token) return res.status(401).json({ message: 'Not authenticated' });
+    try {
+        const user = jwt.verify(token, JWT_SECRET);
+        res.json({ user });
+    } catch (err) {
+        res.status(401).json({ message: 'Invalid token' });
     }
 };
 
@@ -226,11 +252,19 @@ const googleCallback = async (req, res) => {
             { expiresIn: '1h' }
         );
 
-        // Redirect to frontend with token
+        // Set JWT as HTTP-only cookie and redirect
         const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-        res.redirect(`${frontendUrl}/google-callback?token=${token}&success=true`);
+        res.cookie('token', token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
+            maxAge: 60 * 60 * 1000 // 1 hour
+        });
+        res.redirect(`${frontendUrl}/google-callback?success=true`);
     } catch (err) {
-        console.error('Google callback error:', err);
+        if (process.env.NODE_ENV !== 'production') {
+            console.error('Google callback error:', err);
+        }
         const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
         const errorMessage = encodeURIComponent(err.message || 'Authentication failed');
         res.redirect(`${frontendUrl}/google-callback?error=${errorMessage}`);
@@ -267,6 +301,8 @@ module.exports = {
     getDepartmentById,
     createUser,
     loginUser,
+    logoutUser,
+    me,
     changePassword,
     requestPasswordReset,
     verifyPasswordReset,

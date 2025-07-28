@@ -5,6 +5,7 @@ const taskController = require('../controllers/taskController');
 
 // Specific routes first
 router.post('/createTask', upload.single('file'), taskController.createTask);
+router.post('/bulkUpload', upload.single('file'), taskController.bulkUploadTasks);
 router.get('/user/:userId', taskController.displayData);
 router.get('/myTask/:userId', taskController.displayMyTask);
 router.post('/sync-to-google/:taskId', taskController.syncTaskToGoogle);

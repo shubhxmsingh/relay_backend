@@ -3,6 +3,7 @@ const { sql, poolPromise } = require('../db');
 const GoogleService = require('../services/googleService');
 const { sendOTPEmail, sendTaskAssignmentEmail } = require('../utils/email');
 const { User } = require('../models/userModel');
+const XLSX = require('xlsx');
 
 const createTask = async (req, res) => {
     const {
@@ -321,6 +322,194 @@ const deleteTask = async (req, res) => {
     }
 };
 
+const bulkUploadTasks = async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ message: 'No file uploaded' });
+        }
+
+        // Read the Excel file
+        const workbook = XLSX.readFile(req.file.path);
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+        if (jsonData.length < 2) {
+            return res.status(400).json({ message: 'File must contain at least a header row and one data row' });
+        }
+
+        const headers = jsonData[0];
+        const dataRows = jsonData.slice(1);
+        const createdTasks = [];
+        const errors = [];
+
+        // Get current user ID from cookies
+        const token = req.cookies.token;
+        if (!token) {
+            return res.status(401).json({ message: 'Not authenticated' });
+        }
+
+        const jwt = require('jsonwebtoken');
+        const JWT_SECRET = "vmart@1212";
+        const decoded = jwt.verify(token, JWT_SECRET);
+        const created_by = decoded.userId;
+
+        // Process each row
+        for (let i = 0; i < dataRows.length; i++) {
+            const row = dataRows[i];
+            const taskData = {};
+
+            // Map headers to task fields
+            headers.forEach((header, colIndex) => {
+                const value = row[colIndex] || '';
+                const cleanHeader = header ? header.toString().trim().toLowerCase() : '';
+                
+                switch (cleanHeader) {
+                    case 'title':
+                    case 'task name':
+                    case 'taskname':
+                        taskData.title = value;
+                        break;
+                    case 'description':
+                    case 'desc':
+                        taskData.description = value;
+                        break;
+                    case 'assigned_to':
+                    case 'assigned to':
+                    case 'assignedto':
+                    case 'employee':
+                    case 'employee name':
+                        taskData.assigned_to = value;
+                        break;
+                    case 'target_date':
+                    case 'target date':
+                    case 'targetdate':
+                    case 'due date':
+                    case 'duedate':
+                        taskData.target_date = value;
+                        break;
+                    case 'task_type':
+                    case 'task type':
+                    case 'tasktype':
+                    case 'type':
+                        taskData.task_type = value;
+                        break;
+                    case 'project':
+                        taskData.project = value;
+                        break;
+                    case 'department':
+                    case 'department_id':
+                    case 'department id':
+                        taskData.department = value;
+                        break;
+                    case 'status':
+                        taskData.status = value || 'Pending';
+                        break;
+                    case 'kpi':
+                        taskData.kpi = value;
+                        break;
+                }
+            });
+
+            // Validate required fields
+            if (!taskData.title || !taskData.assigned_to || !taskData.target_date) {
+                errors.push(`Row ${i + 2}: Missing required fields (Title, Assigned To, or Target Date)`);
+                continue;
+            }
+
+            try {
+                // Find employee by name
+                const employee = await User.findByName(taskData.assigned_to);
+                if (!employee) {
+                    errors.push(`Row ${i + 2}: Employee "${taskData.assigned_to}" not found`);
+                    continue;
+                }
+
+                // Find department by name if provided
+                let department_id = null;
+                if (taskData.department) {
+                    const department = await require('../models/userModel').Department.findByName(taskData.department);
+                    department_id = department ? department.id : null;
+                }
+
+                // Create task
+                const taskToCreate = {
+                    title: taskData.title,
+                    description: taskData.description || '',
+                    status: taskData.status || 'Pending',
+                    target_date: new Date(taskData.target_date),
+                    created_by: created_by,
+                    assigned_to: employee.id,
+                    department_id: department_id,
+                    kpi: taskData.kpi || '',
+                    TaskType: taskData.task_type || '',
+                    project: taskData.project || '',
+                    file_attachment: null
+                };
+
+                await Task.create(taskToCreate);
+
+                // Get the created task to sync to Google
+                const tasks = await Task.showData(created_by);
+                const createdTask = tasks.find(task => 
+                    task.title === taskData.title && 
+                    task.assigned_to === employee.id
+                );
+
+                if (createdTask) {
+                    // Send assignment email
+                    if (employee.email) {
+                        const mailDetails = {
+                            taskName: createdTask.title,
+                            targetDate: createdTask.target_date ? new Date(createdTask.target_date).toLocaleDateString() : '-',
+                            assignedBy: `${decoded.FirstName} ${decoded.LastName}`,
+                            assignedDate: createdTask.created_at ? new Date(createdTask.created_at).toLocaleDateString() : new Date().toLocaleDateString()
+                        };
+                        await sendTaskAssignmentEmail(employee.email, mailDetails);
+                    }
+
+                    // Sync to Google services asynchronously
+                    GoogleService.syncTaskToGoogle(createdTask.id, createdTask, employee.id)
+                        .then(async (syncResults) => {
+                            if (syncResults.success) {
+                                await Task.updateGoogleSyncStatus(
+                                    createdTask.id,
+                                    true,
+                                    syncResults.googleTaskId,
+                                    syncResults.googleEventId
+                                );
+                            }
+                        })
+                        .catch(error => {
+                            if (process.env.NODE_ENV !== 'production') {
+                                console.error('Error syncing task to Google:', error);
+                            }
+                        });
+                }
+
+                createdTasks.push({
+                    title: taskData.title,
+                    employee: employee.FirstName + ' ' + employee.LastName
+                });
+
+            } catch (err) {
+                errors.push(`Row ${i + 2}: ${err.message}`);
+            }
+        }
+
+        res.json({
+            message: 'Bulk upload completed',
+            createdCount: createdTasks.length,
+            createdTasks: createdTasks,
+            errors: errors
+        });
+
+    } catch (err) {
+        console.error('Bulk upload error:', err);
+        res.status(500).json({ message: 'Server error during bulk upload' });
+    }
+};
+
 module.exports = { 
     createTask, 
     displayData, 
@@ -328,5 +517,6 @@ module.exports = {
     displayMyTask,
     syncTaskToGoogle,
     updateTask,
-    deleteTask
+    deleteTask,
+    bulkUploadTasks
 };

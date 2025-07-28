@@ -7,10 +7,26 @@ const User = {
     async getAllEmp(){
         const pool = await poolPromise;
         const result=await pool.request()
-            .query('SELECT id ,FirstName ,LastName,email FROM Users')
+            .query('SELECT id, FirstName, LastName, email, department_id FROM Users')
             return result.recordset;
     },
 
+    async findByName(name) {
+        const pool = await poolPromise;
+        const nameParts = name.trim().split(' ');
+        const firstName = nameParts[0] || '';
+        const lastName = nameParts.slice(1).join(' ') || '';
+        
+        const result = await pool.request()
+            .input('firstName', sql.NVarChar, firstName)
+            .input('lastName', sql.NVarChar, lastName)
+            .query(`
+                SELECT * FROM Users 
+                WHERE FirstName = @firstName AND LastName = @lastName
+                OR FirstName + ' ' + LastName = @firstName + ' ' + @lastName
+            `);
+        return result.recordset[0];
+    },
 
     async findByEmail(email) {
         const pool = await poolPromise;
@@ -134,6 +150,14 @@ const Department = {
         const result = await pool.request()
             .input('id', sql.Int, id)
             .query('SELECT id, name FROM Departments WHERE id = @id');
+        return result.recordset[0];
+    },
+
+    async findByName(name) {
+        const pool = await poolPromise;
+        const result = await pool.request()
+            .input('name', sql.NVarChar, name)
+            .query('SELECT id, name FROM Departments WHERE name = @name');
         return result.recordset[0];
     }
 };

@@ -1,8 +1,6 @@
 const sql = require("mssql");
 require("dotenv").config();
 
-// MSSQL connection configuration
-// In production, enable TLS with a trusted certificate.
 const config = {
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
@@ -10,10 +8,8 @@ const config = {
   database: process.env.DB_DATABASE,
   port: parseInt(process.env.DB_PORT, 10),
   options: {
-    // For Azure/secured SQL, set encrypt: true
-    encrypt: process.env.DB_ENCRYPT === "true",
-    // Only use trustServerCertificate=true in development
-    trustServerCertificate: process.env.DB_TRUST_SERVER_CERT === "true",
+    encrypt: true,
+    trustServerCertificate: true,
   },
 };
 

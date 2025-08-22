@@ -14,13 +14,19 @@ const storage = multer.diskStorage({
     }
 });
 
-// Restrict file size and allowed types (basic example: PDFs/images only)
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+// Restrict file size and allowed types
+// Increase size to accommodate typical Excel uploads
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const allowedMime = new Set([
+    // Images/PDFs (kept if we reuse this uploader elsewhere)
     'application/pdf',
     'image/png',
     'image/jpeg',
-    'image/jpg'
+    'image/jpg',
+    // Excel/CSV for bulk task uploads
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
+    'application/vnd.ms-excel', // .xls
+    'text/csv' // .csv
 ]);
 
 function fileFilter(req, file, cb) {

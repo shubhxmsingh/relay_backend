@@ -1,9 +1,11 @@
+// User, Department, and PasswordResetToken data access using mssql
 const sql = require('mssql');
 const bcrypt = require('bcryptjs');
 const { poolPromise } = require('../db');
 
 const User = {
     
+    // Return a lightweight list of employees for UI selectors
     async getAllEmp(){
         const pool = await poolPromise;
         const result=await pool.request()
@@ -11,6 +13,7 @@ const User = {
             return result.recordset;
     },
 
+    // Resolve an employee by full name (FirstName LastName)
     async findByName(name) {
         const pool = await poolPromise;
         const nameParts = name.trim().split(' ');
@@ -28,6 +31,7 @@ const User = {
         return result.recordset[0];
     },
 
+    // Find a user by email
     async findByEmail(email) {
         const pool = await poolPromise;
         const result = await pool.request()
@@ -36,6 +40,7 @@ const User = {
         return result.recordset[0];
     },
 
+    // Find a user by company EmpCode
     async findByEmpCode(EmpCode) {
         const pool = await poolPromise;
         const result = await pool.request()
@@ -44,6 +49,7 @@ const User = {
         return result.recordset[0];
     },
 
+    // Find a user by numeric ID
     async findById(id) {
         const pool = await poolPromise;
         const result = await pool.request()
@@ -52,6 +58,7 @@ const User = {
         return result.recordset[0];
     },
 
+    // Self-registration create (Google callback may use this)
     async create(userData) {
         const { FirstName, LastName, email, password, department_id } = userData;
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -73,6 +80,7 @@ const User = {
               (@FirstName, @LastName, @email, @password_hash, @EmpCode, @Role, @Location, @department_id, @ContactNo)`);
     },
 
+    // Admin-created user with explicit EmpCode and Role
     async createByAdmin(userData) {
         const { EmpCode, password, email, FirstName, LastName, Role, Location, department_id, ContactNo } = userData;
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -93,6 +101,7 @@ const User = {
               (@EmpCode, @password_hash, @email, @FirstName, @LastName, @Role, @Location, @department_id, @ContactNo)`);
     },
 
+    // Update password hash for a user
     async updatePassword(userId, newPassword) {
         const newHashed = await bcrypt.hash(newPassword, 10);
         const pool = await poolPromise;
@@ -103,6 +112,7 @@ const User = {
     },
 
     // Google OAuth methods
+    // Store Google OAuth tokens for a user
     async updateGoogleTokens(userId, accessToken, refreshToken, expiresAt) {
         const pool = await poolPromise;
         await pool.request()
@@ -117,6 +127,7 @@ const User = {
               WHERE id = @id`);
     },
 
+    // Retrieve Google tokens and expiry for API calls
     async getGoogleTokens(userId) {
         const pool = await poolPromise;
         const result = await pool.request()
@@ -125,6 +136,7 @@ const User = {
         return result.recordset[0];
     },
 
+    // Quick check if user has a non-expired Google access token
     async hasValidGoogleToken(userId) {
         const pool = await poolPromise;
         const result = await pool.request()

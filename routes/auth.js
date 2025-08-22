@@ -1,5 +1,6 @@
 const express = require('express');
 const authController = require('../controllers/authController');
+const auth = require('../middleware/auth');
 
 module.exports = (poolPromise) => {
     const router = express.Router();
@@ -18,13 +19,13 @@ module.exports = (poolPromise) => {
 
     // --- Login Route ---
     router.post('/login', withPool(authController.loginUser));
-    // --- Logout Route ---
-    router.post('/logout', authController.logoutUser);
-    // --- Me Route ---
-    router.get('/me', authController.me);
+    // --- Logout Route --- (protected)
+    router.post('/logout', auth, authController.logoutUser);
+    // --- Me Route --- (protected)
+    router.get('/me', auth, authController.me);
 
-    // --- Change Password Route ---
-    router.post('/change-password', withPool(authController.changePassword));
+    // --- Change Password Route --- (protected)
+    router.post('/change-password', auth, withPool(authController.changePassword));
 
     // --- Request OTP for password reset ---
     router.post('/request-reset', withPool(authController.requestPasswordReset));

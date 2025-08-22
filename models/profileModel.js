@@ -1,23 +1,22 @@
 const { poolPromise } = require('../db');
 
 const Profile = {
-    async findByEmpCode(EmpCode) {
+    async findByUserId(userId) {
         const pool = await poolPromise;
         const result = await pool.request()
-            .input('EmpCode', EmpCode)
-            .query('SELECT * FROM UserProfileDetails WHERE EmpCode = @EmpCode');
+            .input('userId', userId)
+            .query('SELECT * FROM UserProfileDetails WHERE EmpCode = @userId');
         return result.recordset[0];
     },
 
-    async save(profileData) {
-        const { EmpCode, ...fields } = profileData;
+    async save(userId, fields) {
         const pool = await poolPromise;
-        const existingProfile = await this.findByEmpCode(EmpCode);
+        const existingProfile = await this.findByUserId(userId);
 
         if (existingProfile) {
             // Update
             await pool.request()
-                .input('EmpCode', EmpCode)
+                .input('userId', userId)
                 .input('dob', fields.dob || null)
                 .input('gender', fields.gender || null)
                 .input('joiningDate', fields.joiningDate || null)
@@ -32,11 +31,11 @@ const Profile = {
           dob=@dob, gender=@gender, joiningDate=@joiningDate, manager=@manager,
           workEmail=@workEmail, altContact=@altContact, address=@address,
           linkedin=@linkedin, status=@status, skills=@skills
-          WHERE EmpCode=@EmpCode`);
+          WHERE EmpCode=@userId`);
         } else {
             // Insert
             await pool.request()
-                .input('EmpCode', EmpCode)
+                .input('userId', userId)
                 .input('dob', fields.dob || null)
                 .input('gender', fields.gender || null)
                 .input('joiningDate', fields.joiningDate || null)
@@ -49,9 +48,9 @@ const Profile = {
                 .input('skills', fields.skills || null)
                 .query(`INSERT INTO UserProfileDetails
           (EmpCode, dob, gender, joiningDate, manager, workEmail, altContact, address, linkedin, status, skills)
-          VALUES (@EmpCode, @dob, @gender, @joiningDate, @manager, @workEmail, @altContact, @address, @linkedin, @status, @skills)`);
+          VALUES (@userId, @dob, @gender, @joiningDate, @manager, @workEmail, @altContact, @address, @linkedin, @status, @skills)`);
         }
-        return this.findByEmpCode(EmpCode);
+        return this.findByUserId(userId);
     }
 };
 

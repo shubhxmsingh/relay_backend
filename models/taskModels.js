@@ -1,7 +1,9 @@
+// Task data access layer using mssql with parameterized queries
 const sql = require('mssql');
 const { poolPromise } = require('../db');
 
 const Task = {
+    // Insert a new task row
     async create(taskdata) {
         const {
             title, description, status, TaskType, target_date,
@@ -26,6 +28,7 @@ const Task = {
             `);
     },
 
+    // List tasks; optionally filter by creator userId
     async showData(userId = null) {
        const pool = await poolPromise;
 let result;
@@ -52,6 +55,7 @@ return result.recordset;
     },
 
     // Google sync methods
+    // Persist Google sync metadata (task and calendar IDs)
     async updateGoogleSyncStatus(taskId, syncedToGoogle, googleTaskId = null, googleEventId = null) {
         const pool = await poolPromise;
         await pool.request()
@@ -66,6 +70,7 @@ return result.recordset;
               WHERE id = @id`);
     },
 
+    // Fetch a task with assigned user info for integrations
     async getTaskById(taskId) {
         const pool = await poolPromise;
         const result = await pool.request()
@@ -79,6 +84,7 @@ return result.recordset;
         return result.recordset[0];
     },
 
+    // Update task fields by ID
     async updateTask(taskId, taskData) {
         const {
             title, description, status, TaskType, target_date,
@@ -112,6 +118,7 @@ return result.recordset;
         
     },
 
+    // Hard delete a task by ID
     async deleteTask(taskId) {
         const pool = await poolPromise;
         await pool.request()
@@ -119,6 +126,7 @@ return result.recordset;
             .query(`DELETE FROM tasks WHERE id = @id`);
     },
 
+    // Get creator user ID for authorization checks
     async getTaskCreator(taskId) {
         const pool = await poolPromise;
         const result = await pool.request()
@@ -127,6 +135,7 @@ return result.recordset;
         return result.recordset[0]?.created_by;
     },
 
+    // Clear invalid Google task ID if remote update fails
     async clearInvalidGoogleTaskId(taskId) {
         const pool = await poolPromise;
         await pool.request()

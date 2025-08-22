@@ -1,3 +1,4 @@
+// Task controller: handles CRUD, listing, bulk upload and Google sync flows
 const { Task } = require('../models/taskModels');
 const { sql, poolPromise } = require('../db');
 const GoogleService = require('../services/googleService');
@@ -5,6 +6,7 @@ const { sendOTPEmail, sendTaskAssignmentEmail } = require('../utils/email');
 const { User } = require('../models/userModel');
 const XLSX = require('xlsx');
 
+// Create a task and optionally sync to Google for the assigned user
 const createTask = async (req, res) => {
     const {
         title, description, status, target_date,
@@ -39,9 +41,19 @@ const createTask = async (req, res) => {
                     taskName: createdTask.title,
                     targetDate: createdTask.target_date ? new Date(createdTask.target_date).toLocaleDateString() : '-',
                     assignedBy: creatorUser ? `${creatorUser.FirstName} ${creatorUser.LastName}` : 'Unknown',
-                    assignedDate: createdTask.created_at ? new Date(createdTask.created_at).toLocaleDateString() : new Date().toLocaleDateString()
+                    assignedDate: createdTask.created_at ? new Date(createdTask.created_at).toLocaleDateString() : new Date().toLocaleDateString(),
+                    employeeName: `${assignedUser.FirstName || ''} ${assignedUser.LastName || ''}`.trim(),
+                    taskSummary: createdTask.description || '',
+                    priority: 'Normal'
                 };
-                await sendTaskAssignmentEmail(assignedUser.email, mailDetails);
+                await sendTaskAssignmentEmail(
+                  assignedUser.email,
+                  mailDetails,
+                  {
+                    fromName: creatorUser ? `${creatorUser.FirstName} ${creatorUser.LastName}` : undefined,
+                    fromEmail: creatorUser?.email
+                  }
+                );
             }
             // Sync to Google services asynchronously
             GoogleService.syncTaskToGoogle(createdTask.id, createdTask, parseInt(assigned_to))
@@ -463,9 +475,19 @@ const bulkUploadTasks = async (req, res) => {
                             taskName: createdTask.title,
                             targetDate: createdTask.target_date ? new Date(createdTask.target_date).toLocaleDateString() : '-',
                             assignedBy: `${decoded.FirstName} ${decoded.LastName}`,
-                            assignedDate: createdTask.created_at ? new Date(createdTask.created_at).toLocaleDateString() : new Date().toLocaleDateString()
+                            assignedDate: createdTask.created_at ? new Date(createdTask.created_at).toLocaleDateString() : new Date().toLocaleDateString(),
+                            employeeName: `${employee.FirstName || ''} ${employee.LastName || ''}`.trim(),
+                            taskSummary: createdTask.description || '',
+                            priority: 'Normal'
                         };
-                        await sendTaskAssignmentEmail(employee.email, mailDetails);
+                        await sendTaskAssignmentEmail(
+                          employee.email,
+                          mailDetails,
+                          {
+                            fromName: `${decoded.FirstName} ${decoded.LastName}`,
+                            fromEmail: decoded.email
+                          }
+                        );
                     }
 
                     // Sync to Google services asynchronously

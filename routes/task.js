@@ -2,6 +2,10 @@ const express = require('express');
 const router = express.Router();
 const upload = require('../utils/upload');
 const taskController = require('../controllers/taskController');
+const auth = require('../middleware/auth');
+
+// Protect all task routes - user must be authenticated
+router.use(auth);
 
 // Specific routes first
 router.post('/createTask', upload.single('file'), taskController.createTask);

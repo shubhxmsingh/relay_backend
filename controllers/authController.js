@@ -1,3 +1,5 @@
+// Authentication and user account controller
+// Handles login/logout, user management, OTP-based reset, and Google OAuth
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { sendOTPEmail } = require('../utils/email');
@@ -5,7 +7,8 @@ const { User, Department, PasswordResetToken } = require('../models/userModel');
 const { getAuthUrl, getTokensFromCode } = require('../config/google');
 const GoogleService = require('../services/googleService');
 
-const JWT_SECRET = "vmart@1212";
+// NOTE: Do not hardcode secrets. Configure JWT via environment variables.
+const JWT_SECRET = process.env.JWT_SECRET;
 
 
 const getEmployeeList = async (req, res)=>{
@@ -77,7 +80,7 @@ const loginUser = async (req, res) => {
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
-            sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
+            sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
             maxAge: 60 * 60 * 1000 // 1 hour
         });
         res.json({ success: true });
@@ -90,7 +93,7 @@ const logoutUser = (req, res) => {
     res.clearCookie('token', {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
-        sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
+        sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
     });
     res.json({ success: true });
 };
@@ -257,7 +260,7 @@ const googleCallback = async (req, res) => {
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
-            sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
+            sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
             maxAge: 60 * 60 * 1000 // 1 hour
         });
         res.redirect(`${frontendUrl}/google-callback?success=true`);

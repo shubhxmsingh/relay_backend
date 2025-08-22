@@ -1,14 +1,39 @@
 const multer = require('multer');
 const path = require('path');
 
+// Configure disk storage for uploads
+// Caution: In production, prefer storing outside web root and serve via
+// authorized endpoints, or use object storage (S3/GCS) with signed URLs.
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
         cb(null, 'uploads/');
     },
     filename: function (req, file, cb) {
+        // Prefix with timestamp to avoid collisions
         cb(null, Date.now() + '-' + file.originalname);
     }
 });
-const upload = multer({ storage: storage });
+
+// Restrict file size and allowed types (basic example: PDFs/images only)
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const allowedMime = new Set([
+    'application/pdf',
+    'image/png',
+    'image/jpeg',
+    'image/jpg'
+]);
+
+function fileFilter(req, file, cb) {
+    if (!allowedMime.has(file.mimetype)) {
+        return cb(new Error('Invalid file type'));
+    }
+    cb(null, true);
+}
+
+const upload = multer({
+    storage: storage,
+    limits: { fileSize: MAX_FILE_SIZE_BYTES },
+    fileFilter
+});
 
 module.exports = upload;

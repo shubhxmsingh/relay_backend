@@ -80,7 +80,7 @@ const loginUser = async (req, res) => {
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
-            sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
+            sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
             maxAge: 60 * 60 * 1000 // 1 hour
         });
         res.json({ success: true });
@@ -93,7 +93,7 @@ const logoutUser = (req, res) => {
     res.clearCookie('token', {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
-        sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
+        sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
     });
     res.json({ success: true });
 };
@@ -260,7 +260,7 @@ const googleCallback = async (req, res) => {
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
-            sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
+            sameSite: process.env.NODE_ENV === 'production' ? 'Strict' : 'Lax',
             maxAge: 60 * 60 * 1000 // 1 hour
         });
         res.redirect(`${frontendUrl}/google-callback?success=true`);

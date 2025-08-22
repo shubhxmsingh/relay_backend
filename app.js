@@ -11,8 +11,6 @@ const app = express();
 const corsOptions = {
   origin: process.env.FRONTEND_URL || 'http://localhost:3000',
   credentials: true,
-  allowedHeaders: ['Content-Type', 'Authorization'],
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 };
 // Security and core middlewares
 app.use(cors(corsOptions));

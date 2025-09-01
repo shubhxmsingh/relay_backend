@@ -211,4 +211,122 @@ const PasswordResetToken = {
 };
 
 
-module.exports = { User, Department, PasswordResetToken }; 
+// --- Groups data access ---
+const Groups = {
+    async list() {
+        const pool = await poolPromise;
+        const groups = await pool.request().query(`
+            SELECT g.id, g.name, g.description, g.created_by, g.created_at, g.updated_at,
+                   g.notification_preferences
+            FROM groups g
+            ORDER BY g.id DESC
+        `);
+        const members = await pool.request().query(`
+            SELECT gm.group_id, u.id as user_id, u.FirstName, u.LastName, u.email
+            FROM group_members gm
+            INNER JOIN Users u ON u.id = gm.user_id
+        `);
+        const byGroup = {};
+        for (const m of members.recordset) {
+            if (!byGroup[m.group_id]) byGroup[m.group_id] = [];
+            byGroup[m.group_id].push({ id: m.user_id, FirstName: m.FirstName, LastName: m.LastName, email: m.email });
+        }
+        return groups.recordset.map(g => ({ ...g, members: byGroup[g.id] || [] }));
+    },
+    async getById(groupId) {
+        const pool = await poolPromise;
+        const group = await pool.request()
+            .input('gid', sql.Int, groupId)
+            .query(`
+                SELECT g.id, g.name, g.description, g.created_by, g.created_at, g.updated_at,
+                       g.notification_preferences
+                FROM groups g
+                WHERE g.id = @gid
+            `);
+        
+        if (group.recordset.length === 0) return null;
+        
+        const groupData = group.recordset[0];
+        const members = await pool.request()
+            .input('gid', sql.Int, groupId)
+            .query(`
+                SELECT u.id, u.FirstName, u.LastName, u.email
+                FROM group_members gm
+                INNER JOIN Users u ON u.id = gm.user_id
+                WHERE gm.group_id = @gid
+            `);
+        
+        return { ...groupData, members: members.recordset };
+    },
+    async create({ name, description, created_by, memberIds, notificationPreferences, inviteEmails }) {
+        const pool = await poolPromise;
+        const t = new sql.Transaction(await pool);
+        await t.begin();
+        try {
+            const req = new sql.Request(t);
+            const ins = await req
+                .input('name', sql.NVarChar, name)
+                .input('description', sql.NVarChar, description || null)
+                .input('created_by', sql.Int, created_by)
+                .input('notification_preferences', sql.NVarChar, JSON.stringify(notificationPreferences || { email: true, push: false, sms: false }))
+                .query(`INSERT INTO groups(name, description, created_by, notification_preferences) 
+                        OUTPUT INSERTED.id 
+                        VALUES (@name, @description, @created_by, @notification_preferences)`);
+            const groupId = ins.recordset[0].id;
+            if (Array.isArray(memberIds)) {
+                for (const uid of memberIds) {
+                    await new sql.Request(t)
+                        .input('gid', sql.Int, groupId)
+                        .input('uid', sql.Int, parseInt(uid,10))
+                        .query(`INSERT INTO group_members(group_id, user_id) VALUES (@gid, @uid)`);
+                }
+            }
+            await t.commit();
+            return groupId;
+        } catch (e) {
+            try { await t.rollback(); } catch {}
+            throw e;
+        }
+    },
+    async update(groupId, { name, description, memberIds, notificationPreferences, inviteEmails }) {
+        const pool = await poolPromise;
+        const t = new sql.Transaction(await pool);
+        await t.begin();
+        try {
+            if (name !== undefined || description !== undefined || notificationPreferences !== undefined) {
+                await new sql.Request(t)
+                    .input('gid', sql.Int, groupId)
+                    .input('name', sql.NVarChar, name)
+                    .input('description', sql.NVarChar, description)
+                    .input('notification_preferences', sql.NVarChar, notificationPreferences ? JSON.stringify(notificationPreferences) : null)
+                    .query(`UPDATE groups 
+                            SET name = ISNULL(@name, name), 
+                                description = @description, 
+                                notification_preferences = @notification_preferences,
+                                updated_at = SYSDATETIME() 
+                            WHERE id = @gid`);
+            }
+            if (Array.isArray(memberIds)) {
+                await new sql.Request(t)
+                    .input('gid', sql.Int, groupId)
+                    .query(`DELETE FROM group_members WHERE group_id = @gid`);
+                for (const uid of memberIds) {
+                    await new sql.Request(t)
+                        .input('gid', sql.Int, groupId)
+                        .input('uid', sql.Int, parseInt(uid,10))
+                        .query(`INSERT INTO group_members(group_id, user_id) VALUES (@gid, @uid)`);
+                }
+            }
+            await t.commit();
+        } catch (e) {
+            try { await t.rollback(); } catch {}
+            throw e;
+        }
+    },
+    async remove(groupId) {
+        const pool = await poolPromise;
+        await pool.request().input('gid', sql.Int, groupId).query(`DELETE FROM groups WHERE id = @gid`);
+    }
+};
+
+module.exports = { User, Department, PasswordResetToken, Groups }; 

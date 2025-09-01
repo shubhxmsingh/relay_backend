@@ -25,7 +25,7 @@ module.exports = (poolPromise) => {
     router.get('/me', auth, authController.me);
 
     // --- Change Password Route --- (protected)
-    router.post('/change-password', auth, withPool(authController.changePassword));
+    router.post('/change-password', auth, authController.changePassword);
 
     // --- Request OTP for password reset ---
     router.post('/request-reset', withPool(authController.requestPasswordReset));

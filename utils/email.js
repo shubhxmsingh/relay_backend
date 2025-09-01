@@ -26,7 +26,10 @@ function renderTaskAssignmentEmail(vars) {
     department,
     references,
     year,
-    companyAddress
+    companyAddress,
+    isGroupAssignment,
+    groupName,
+    groupMembers
   } = vars;
 
   return `<!doctype html>
@@ -132,6 +135,16 @@ function renderTaskAssignmentEmail(vars) {
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Date of Assignment</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${assignedDate}</td>
                         </tr>
+                        ${isGroupAssignment ? `
+                        <tr>
+                          <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Group Assignment</td>
+                          <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: <strong>${groupName}</strong></td>
+                        </tr>
+                        <tr>
+                          <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Group Members</td>
+                          <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${groupMembers}</td>
+                        </tr>
+                        ` : ''}
                         <tr>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0; vertical-align:top;">Summary</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${taskSummary}</td>
@@ -187,17 +200,20 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     taskSummary = '',
     priority = 'Normal',
     department = '',
-    references = ''
+    references = '',
+    isGroupAssignment = false,
+    groupName = '',
+    groupMembers = ''
   } = taskDetails;
 
-  const fromName = sender.fromName || assignedBy || 'Taskboard';
+  const fromName = sender.fromName || assignedBy || 'Karma';
   const fromEmail = process.env.GMAIL_USER; // must be authenticated account
   const replyTo = sender.fromEmail || undefined;
 
   const appUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
   const taskUrl = `${appUrl}/task`;
   const companyName = process.env.COMPANY_NAME || 'V-Mart';
-  const productName = process.env.PRODUCT_NAME || 'TaskBoard';
+  const productName = process.env.PRODUCT_NAME || 'Karma';
   const logoUrl = process.env.COMPANY_LOGO_URL || '';
   const logoPath = process.env.COMPANY_LOGO_PATH || '';
   const supportEmail = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER;
@@ -206,7 +222,7 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
 
   // Choose logo source: prefer CID if local file provided
   const useCid = !!logoPath;
-  const logoCid = useCid ? 'vmartlogo@taskboard' : undefined;
+  const logoCid = useCid ? 'vmartlogo@karma' : undefined;
   const logoSrc = useCid ? `cid:${logoCid}` : (logoUrl || '');
 
   const html = renderTaskAssignmentEmail({
@@ -226,7 +242,10 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     department,
     references,
     year,
-    companyAddress
+    companyAddress,
+    isGroupAssignment,
+    groupName,
+    groupMembers
   });
 
   const mailOptions = {

@@ -53,7 +53,7 @@ const createUser = async (req, res) => {
 };
 
 const loginUser = async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password, remember } = req.body;
   try {
     const user = await User.findByEmail(email);
     if (!user) return res.status(400).json({ message: "Invalid credentials" });
@@ -62,6 +62,13 @@ const loginUser = async (req, res) => {
     if (!isMatch)
       return res.status(400).json({ message: "Invalid credentials" });
 
+    if (!JWT_SECRET) {
+      return res.status(500).json({ message: "Server configuration error" });
+    }
+
+    // Set token expiration based on remember me preference
+    const tokenExpiry = remember ? "30d" : "1h"; // 30 days if remember me, 1 hour if not
+    
     const token = jwt.sign(
       {
         userId: user.id,
@@ -75,13 +82,17 @@ const loginUser = async (req, res) => {
         ContactNo: user.ContactNo,
       },
       JWT_SECRET,
-      { expiresIn: "1h" }
+      { expiresIn: tokenExpiry }
     );
+    
+    // Set cookie expiration based on remember me preference
+    const cookieMaxAge = remember ? 30 * 24 * 60 * 60 * 1000 : 60 * 60 * 1000; // 30 days or 1 hour
+    
     res.cookie("token", token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
-      maxAge: 60 * 60 * 1000, // 1 hour
+      maxAge: cookieMaxAge,
     });
     res.json({ success: true });
   } catch (err) {
@@ -99,11 +110,13 @@ const logoutUser = (req, res) => {
 };
 
 const me = (req, res) => {
-  const token = req.cookies.token;
-  if (!token) return res.status(401).json({ message: "Not authenticated" });
+  // The auth middleware has already verified the token and set req.user
+  if (!req.user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+  
   try {
-    const user = jwt.verify(token, JWT_SECRET);
-    res.json({ user });
+    res.json({ user: req.user });
   } catch (err) {
     res.status(401).json({ message: "Invalid token" });
   }
@@ -111,6 +124,7 @@ const me = (req, res) => {
 
 const changePassword = async (req, res) => {
   const { userId, oldPassword, newPassword, confirmPassword } = req.body;
+  
   if (!userId || !oldPassword || !newPassword || !confirmPassword) {
     return res.json({ success: false, message: "All fields are required." });
   }

@@ -53,6 +53,10 @@ app.use('/api/auth', authRoutes);
 const taskRoutes = require('./routes/task')
 app.use('/api/task',taskRoutes);
 
+// Groups routes
+const groupRoutes = require('./routes/group');
+app.use('/api/groups', groupRoutes);
+
 // Health check
 app.get('/', (req, res) => {
   res.send('API is running');

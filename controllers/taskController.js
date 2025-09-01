@@ -19,91 +19,139 @@ const createTask = async (req, res) => {
     kpi,
     TaskType,
     project,
+    group_id, // New field for group assignments
   } = req.body;
 
   const file_attachment = req.file ? req.file.filename : null;
 
   try {
-    // Create task in database
-    await Task.create({
-      title,
-      description,
-      status,
-      target_date,
-      created_by,
-      assigned_to,
-      department_id,
-      kpi,
-      TaskType,
-      project,
-      file_attachment,
-    });
+    let assignedUsers = [];
+    let isGroupAssignment = false;
+    let groupData = null; // Initialize groupData variable
 
-    // Get the created task to sync to Google
-    const tasks = await Task.showData(created_by);
-    const createdTask = tasks.find(
-      (task) =>
-        task.title === title && task.assigned_to === parseInt(assigned_to)
-    );
-
-    // Send assignment email if assigned_to exists
-    if (createdTask && assigned_to) {
-      // Get assigned user and creator details
-      const assignedUser = await User.findById(assigned_to);
-      const creatorUser = await User.findById(created_by);
-      if (assignedUser && assignedUser.email) {
-        const mailDetails = {
-          taskName: createdTask.title,
-          targetDate: createdTask.target_date
-            ? new Date(createdTask.target_date).toLocaleDateString()
-            : "-",
-          assignedBy: creatorUser
-            ? `${creatorUser.FirstName} ${creatorUser.LastName}`
-            : "Unknown",
-          assignedDate: createdTask.created_at
-            ? new Date(createdTask.created_at).toLocaleDateString()
-            : new Date().toLocaleDateString(),
-          employeeName: `${assignedUser.FirstName || ""} ${
-            assignedUser.LastName || ""
-          }`.trim(),
-          taskSummary: createdTask.description || "",
-          priority: "Normal",
-        };
-        await sendTaskAssignmentEmail(assignedUser.email, mailDetails, {
-          fromName: creatorUser
-            ? `${creatorUser.FirstName} ${creatorUser.LastName}`
-            : undefined,
-          fromEmail: creatorUser?.email,
-        });
+    // Check if this is a group assignment
+    if (group_id) {
+      isGroupAssignment = true;
+      // Fetch group members
+      const { Groups } = require("../models/userModel");
+      groupData = await Groups.getById(group_id);
+      if (groupData && groupData.members && groupData.members.length > 0) {
+        assignedUsers = groupData.members;
+      } else {
+        return res.status(400).json({ error: "Group not found or has no members" });
       }
-      // Sync to Google services asynchronously
-      GoogleService.syncTaskToGoogle(
-        createdTask.id,
-        createdTask,
-        parseInt(assigned_to)
-      )
-        .then(async (syncResults) => {
-          if (syncResults.success) {
-            // Update task with Google sync status
-            await Task.updateGoogleSyncStatus(
-              createdTask.id,
-              true,
-              syncResults.googleTaskId,
-              syncResults.googleEventId
-            );
-          }
-        })
-        .catch((error) => {
-          if (process.env.NODE_ENV !== "production") {
-            console.error("Error syncing task to Google:", error);
-          }
-        });
+    } else if (assigned_to) {
+      // Single user assignment
+      const assignedUser = await User.findById(assigned_to);
+      if (assignedUser) {
+        assignedUsers = [assignedUser];
+      }
+    } else {
+      return res.status(400).json({ error: "Either assigned_to or group_id must be provided" });
     }
 
-    res.status(201).json({ message: "Task created successfully" });
+    const createdTasks = [];
+    const creatorUser = await User.findById(created_by);
+
+    // Create tasks for each assigned user
+    for (const assignedUser of assignedUsers) {
+      const taskData = {
+        title,
+        description,
+        status,
+        target_date,
+        created_by,
+        assigned_to: assignedUser.id,
+        department_id,
+        kpi,
+        TaskType,
+        project,
+        file_attachment,
+      };
+
+      // Create task in database
+      await Task.create(taskData);
+
+      // Get the created task
+      const tasks = await Task.showData(created_by);
+      const createdTask = tasks.find(
+        (task) =>
+          task.title === title && task.assigned_to === assignedUser.id
+      );
+
+      if (createdTask) {
+        createdTasks.push(createdTask);
+
+        // Send assignment email
+        if (assignedUser.email) {
+          const mailDetails = {
+            taskName: createdTask.title,
+            targetDate: createdTask.target_date
+              ? new Date(createdTask.target_date).toLocaleDateString()
+              : "-",
+            assignedBy: creatorUser
+              ? `${creatorUser.FirstName} ${creatorUser.LastName}`
+              : "Unknown",
+            assignedDate: createdTask.created_at
+              ? new Date(createdTask.created_at).toLocaleDateString()
+              : new Date().toLocaleDateString(),
+            employeeName: `${assignedUser.FirstName || ""} ${
+              assignedUser.LastName || ""
+            }`.trim(),
+            taskSummary: createdTask.description || "",
+            priority: "Normal",
+            // Add group information if this is a group assignment
+            isGroupAssignment,
+            groupName: isGroupAssignment && groupData ? groupData.name : undefined,
+            groupMembers: isGroupAssignment && groupData ? groupData.members?.map(m => `${m.FirstName} ${m.LastName}`).join(', ') : undefined,
+          };
+
+          await sendTaskAssignmentEmail(assignedUser.email, mailDetails, {
+            fromName: creatorUser
+              ? `${creatorUser.FirstName} ${creatorUser.LastName}`
+              : undefined,
+            fromEmail: creatorUser?.email,
+          });
+        }
+
+        // Sync to Google services asynchronously
+        GoogleService.syncTaskToGoogle(
+          createdTask.id,
+          createdTask,
+          assignedUser.id
+        )
+          .then(async (syncResults) => {
+            if (syncResults.success) {
+              // Update task with Google sync status
+              await Task.updateGoogleSyncStatus(
+                createdTask.id,
+                true,
+                syncResults.googleTaskId,
+                syncResults.googleEventId
+              );
+            }
+          })
+          .catch((error) => {
+            if (process.env.NODE_ENV !== "production") {
+              console.error("Error syncing task to Google:", error);
+            }
+          });
+      }
+    }
+
+    const message = isGroupAssignment 
+      ? `Task created successfully for ${createdTasks.length} group members`
+      : "Task created successfully";
+
+    res.status(201).json({ 
+      message,
+      createdTasks: createdTasks.length,
+      isGroupAssignment,
+      groupName: isGroupAssignment && groupData ? groupData.name : undefined
+    });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Database error" });
+    console.error('Error in createTask:', err);
+    res.status(500).json({ error: "Database error: " + err.message });
   }
 };
 
@@ -440,8 +488,14 @@ const bulkUploadTasks = async (req, res) => {
         const cleanHeader = header
           ? header.toString().trim().toLowerCase()
           : "";
+        // Normalize header: remove parentheses and unify underscores
+        const headerKey = cleanHeader
+          .replace(/\(.*?\)/g, "")
+          .replace(/\s+/g, " ")
+          .replace(/[\s]+/g, "_")
+          .trim();
 
-        switch (cleanHeader) {
+        switch (headerKey) {
           case "title":
           case "task name":
           case "taskname":
@@ -453,19 +507,16 @@ const bulkUploadTasks = async (req, res) => {
             break;
           case "assigned_email":
           case "assignee_email":
-          case "assignee email":
           case "assigned_to":
-          case "assigned to":
           case "assignedto":
           case "employee":
-          case "employee name":
+          case "employee_name":
             // Store into a unified field; can be email or name
             taskData.assigned_to = value;
             break;
           case "target_date":
-          case "target date":
           case "targetdate":
-          case "due date":
+          case "due_date":
           case "duedate":
             // Accept DD-MM-YYYY, ISO, or Excel serial
             const toISO = (val) => {
@@ -501,7 +552,6 @@ const bulkUploadTasks = async (req, res) => {
             break;
           case "department":
           case "department_id":
-          case "department id":
             taskData.department = value;
             break;
           case "status":

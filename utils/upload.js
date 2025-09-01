@@ -1,12 +1,21 @@
 const multer = require('multer');
 const path = require('path');
+const fs = require('fs');
 
 // Configure disk storage for uploads
 // Caution: In production, prefer storing outside web root and serve via
 // authorized endpoints, or use object storage (S3/GCS) with signed URLs.
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
-        cb(null, 'uploads/');
+        const dest = 'uploads/';
+        try {
+            if (!fs.existsSync(dest)) {
+                fs.mkdirSync(dest, { recursive: true });
+            }
+        } catch (e) {
+            return cb(e);
+        }
+        cb(null, dest);
     },
     filename: function (req, file, cb) {
         // Prefix with timestamp to avoid collisions

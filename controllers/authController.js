@@ -10,6 +10,23 @@ const GoogleService = require("../services/googleService");
 // NOTE: Do not hardcode secrets. Configure JWT via environment variables.
 const JWT_SECRET = process.env.JWT_SECRET;
 
+// Domain allowlist for authentication
+const ALLOWED_DOMAINS = new Set([
+  "limeroad.com",
+  "vmart.co.in",
+  "vmartretail.com",
+]);
+
+const getEmailDomain = (email) => {
+  try {
+    return String(email || "")
+      .toLowerCase()
+      .split("@")[1] || "";
+  } catch {
+    return "";
+  }
+};
+
 const getEmployeeList = async (req, res) => {
   try {
     const employeeList = await User.getAllEmp();
@@ -55,6 +72,12 @@ const createUser = async (req, res) => {
 const loginUser = async (req, res) => {
   const { email, password, remember } = req.body;
   try {
+    // Enforce domain allowlist
+    const domain = getEmailDomain(email);
+    if (!ALLOWED_DOMAINS.has(domain)) {
+      return res.status(403).json({ message: "Email domain is not allowed" });
+    }
+
     const user = await User.findByEmail(email);
     if (!user) return res.status(400).json({ message: "Invalid credentials" });
 
@@ -228,6 +251,14 @@ const googleCallback = async (req, res) => {
     oauth2Client.setCredentials({ access_token: tokens.access_token });
 
     const userInfo = await oauth2.userinfo.get({ auth: oauth2Client });
+
+    // Enforce domain allowlist before proceeding
+    const emailDomain = getEmailDomain(userInfo?.data?.email);
+    if (!ALLOWED_DOMAINS.has(emailDomain)) {
+      const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+      const errorMessage = encodeURIComponent("Email domain is not allowed");
+      return res.redirect(`${frontendUrl}/google-callback?error=${errorMessage}`);
+    }
 
     // Check if user exists in our database
     let user = await User.findByEmail(userInfo.data.email);

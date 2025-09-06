@@ -51,7 +51,15 @@ const refreshAccessToken = async (refreshToken) => {
         const { credentials } = await oauth2Client.refreshAccessToken();
         return credentials;
     } catch (error) {
-        console.error('Error refreshing access token:', error);
+        // Handle specific OAuth errors
+        if (error.response && error.response.data) {
+            const errorData = error.response.data;
+            if (errorData.error === 'invalid_grant') {
+                console.warn('Google refresh token is invalid or expired:', errorData.error_description);
+                throw new Error('Google authentication expired. Please reconnect your Google account.');
+            }
+        }
+        console.error('Error refreshing access token:', error.message);
         throw error;
     }
 };

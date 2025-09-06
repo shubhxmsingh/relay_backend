@@ -117,6 +117,24 @@ const loginUser = async (req, res) => {
       sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
       maxAge: cookieMaxAge,
     });
+
+    // Trigger auto-sync to Google services in the background
+    try {
+      const GoogleService = require('../services/googleService');
+      // Run sync asynchronously without waiting for response
+      GoogleService.syncAllUserTasks(user.id)
+        .then(result => {
+          if (result.success && result.syncedCount > 0) {
+            console.log(`Auto-sync completed for user ${user.id}: ${result.syncedCount} tasks synced`);
+          }
+        })
+        .catch(error => {
+          console.warn(`Auto-sync failed for user ${user.id}:`, error.message);
+        });
+    } catch (syncError) {
+      console.warn('Failed to initiate auto-sync:', syncError.message);
+    }
+
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -316,6 +334,24 @@ const googleCallback = async (req, res) => {
       sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
       maxAge: 60 * 60 * 1000, // 1 hour
     });
+
+    // Trigger auto-sync to Google services in the background after successful OAuth
+    try {
+      const GoogleService = require('../services/googleService');
+      // Run sync asynchronously without waiting for response
+      GoogleService.syncAllUserTasks(user.id)
+        .then(result => {
+          if (result.success && result.syncedCount > 0) {
+            console.log(`Auto-sync completed for user ${user.id} after Google OAuth: ${result.syncedCount} tasks synced`);
+          }
+        })
+        .catch(error => {
+          console.warn(`Auto-sync failed for user ${user.id} after Google OAuth:`, error.message);
+        });
+    } catch (syncError) {
+      console.warn('Failed to initiate auto-sync after Google OAuth:', syncError.message);
+    }
+
     res.redirect(`${frontendUrl}/google-callback?success=true`);
   } catch (err) {
     if (process.env.NODE_ENV !== "production") {

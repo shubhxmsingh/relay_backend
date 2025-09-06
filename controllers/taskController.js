@@ -416,21 +416,35 @@ const deleteTask = async (req, res) => {
       try {
         // Delete Google task
         if (currentTask.google_task_id) {
-          await GoogleService.deleteGoogleTask(
-            currentTask.assigned_to,
-            currentTask.google_task_id
-          );
+          try {
+            await GoogleService.deleteGoogleTask(
+              currentTask.assigned_to,
+              currentTask.google_task_id
+            );
+          } catch (googleTaskError) {
+            // Only log if it's not a 404/410 (already deleted) error
+            if (googleTaskError.status !== 404 && googleTaskError.status !== 410) {
+              console.warn("Failed to delete Google task:", googleTaskError.message);
+            }
+          }
         }
 
         // Delete Google Calendar event
         if (currentTask.google_event_id) {
-          await GoogleService.deleteGoogleCalendarEvent(
-            currentTask.assigned_to,
-            currentTask.google_event_id
-          );
+          try {
+            await GoogleService.deleteGoogleCalendarEvent(
+              currentTask.assigned_to,
+              currentTask.google_event_id
+            );
+          } catch (googleEventError) {
+            // Only log if it's not a 404/410 (already deleted) error
+            if (googleEventError.status !== 404 && googleEventError.status !== 410) {
+              console.warn("Failed to delete Google Calendar event:", googleEventError.message);
+            }
+          }
         }
       } catch (error) {
-        console.error("Error deleting from Google services:", error);
+        console.warn("Error during Google services cleanup:", error.message);
         // Continue with database deletion even if Google sync fails
       }
     }
@@ -706,7 +720,13 @@ const bulkUploadTasks = async (req, res) => {
                 );
               }
             })
-            .catch(() => {}); // Ignore Google sync errors
+            .catch((error) => {
+              // Only log warnings for authentication issues, ignore other errors
+              if (error.message && error.message.includes('Google authentication expired')) {
+                console.warn(`Google sync skipped for task ${createdTask.id} - authentication expired`);
+              }
+              // Don't log other Google sync errors to avoid spam
+            });
         }
 
         createdTasks.push({
@@ -753,6 +773,32 @@ const bulkUploadTasks = async (req, res) => {
 };
 
 
+// Sync all user tasks to Google
+const syncAllUserTasks = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const GoogleService = require('../services/googleService');
+    
+    console.log(`Manual sync requested for user ${userId}`);
+    const result = await GoogleService.syncAllUserTasks(userId);
+    
+    res.json({
+      success: result.success,
+      message: result.message,
+      syncedCount: result.syncedCount || 0,
+      failedCount: result.failedCount || 0,
+      errors: result.errors || []
+    });
+  } catch (err) {
+    console.error('Error in syncAllUserTasks:', err);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error during sync',
+      error: err.message 
+    });
+  }
+};
+
 module.exports = {
   createTask,
   displayData,
@@ -762,4 +808,5 @@ module.exports = {
   updateTask,
   deleteTask,
   bulkUploadTasks,
+  syncAllUserTasks,
 };

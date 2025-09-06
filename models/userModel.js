@@ -147,7 +147,8 @@ const User = {
                     AND google_access_token IS NOT NULL 
                     AND (google_token_expires_at IS NULL OR google_token_expires_at > GETDATE())`);
         return result.recordset[0];
-    }
+    },
+
 };
 
 const Department = {

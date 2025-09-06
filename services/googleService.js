@@ -60,7 +60,12 @@ class GoogleService {
 
       return googleTask.data.id;
     } catch (error) {
-      console.error("Error creating Google task:", error);
+      // Don't log as error if it's just an authentication issue
+      if (error.message && error.message.includes('Google authentication expired')) {
+        console.warn("Google Task creation skipped - authentication expired:", error.message);
+      } else {
+        console.error("Error creating Google task:", error.message);
+      }
       throw error;
     }
   }
@@ -135,7 +140,12 @@ class GoogleService {
 
       return calendarEvent.data.id;
     } catch (error) {
-      console.error("Error creating Google Calendar event:", error);
+      // Don't log as error if it's just an authentication issue
+      if (error.message && error.message.includes('Google authentication expired')) {
+        console.warn("Google Calendar sync skipped - authentication expired:", error.message);
+      } else {
+        console.error("Error creating Google Calendar event:", error.message);
+      }
       throw error;
     }
   }
@@ -259,7 +269,12 @@ class GoogleService {
           taskData
         );
       } catch (error) {
-        console.error("Failed to create Google task:", error);
+        // Don't log as error if it's just an authentication issue
+        if (error.message && error.message.includes('Google authentication expired')) {
+          console.warn("Google Task creation skipped - authentication expired");
+        } else {
+          console.error("Failed to create Google task:", error.message);
+        }
       }
 
       // Create Google Calendar event
@@ -269,7 +284,12 @@ class GoogleService {
           taskData
         );
       } catch (error) {
-        console.error("Failed to create Google Calendar event:", error);
+        // Don't log as error if it's just an authentication issue
+        if (error.message && error.message.includes('Google authentication expired')) {
+          console.warn("Google Calendar event creation skipped - authentication expired");
+        } else {
+          console.error("Failed to create Google Calendar event:", error.message);
+        }
       }
 
       // Send Gmail notification (optional - you might want to get the assigned user's email)
@@ -284,7 +304,12 @@ class GoogleService {
       results.success = true;
       return results;
     } catch (error) {
-      console.error("Error syncing task to Google:", error);
+      // Don't log as error if it's just an authentication issue
+      if (error.message && error.message.includes('Google authentication expired')) {
+        console.warn("Google sync skipped - authentication expired:", error.message);
+      } else {
+        console.error("Error syncing task to Google:", error.message);
+      }
       throw error;
     }
   }
@@ -342,11 +367,13 @@ class GoogleService {
 
       return { success: true };
     } catch (error) {
-      // Don't log 404 errors as they're expected when task doesn't exist
-      if (error.status !== 404) {
+      // Don't log 404/410 errors as they're expected when task doesn't exist or is already deleted
+      if (error.status !== 404 && error.status !== 410) {
         console.error("Error deleting Google task:", error.message);
+        throw error;
       }
-      throw error;
+      // For 404/410 errors, return success since the task is already deleted
+      return { success: true };
     }
   }
 
@@ -398,11 +425,13 @@ class GoogleService {
 
       return { success: true };
     } catch (error) {
-      // Don't log 404 errors as they're expected when event doesn't exist
-      if (error.status !== 404) {
+      // Don't log 404/410 errors as they're expected when event doesn't exist or is already deleted
+      if (error.status !== 404 && error.status !== 410) {
         console.error("Error deleting Google Calendar event:", error.message);
+        throw error;
       }
-      throw error;
+      // For 404/410 errors, return success since the event is already deleted
+      return { success: true };
     }
   }
 
@@ -565,6 +594,74 @@ class GoogleService {
     } catch (error) {
       console.error("Error updating Google Calendar event:", error);
       throw error;
+    }
+  }
+
+  // Sync all existing tasks for a user to Google services
+  static async syncAllUserTasks(userId) {
+    try {
+      const Task = require('../models/taskModels').Task;
+      const User = require('../models/userModel').User;
+      
+      // Get user's Google tokens
+      const userTokens = await User.getGoogleTokens(userId);
+      if (!userTokens || !userTokens.google_access_token) {
+        console.log(`User ${userId} not connected to Google - skipping sync`);
+        return { success: false, message: 'User not connected to Google' };
+      }
+
+      // Get all tasks for this user that haven't been synced yet
+      const unsyncedTasks = await Task.getUnsyncedTasksByUserId(userId);
+      
+      if (unsyncedTasks.length === 0) {
+        console.log(`No unsynced tasks found for user ${userId}`);
+        return { success: true, message: 'All tasks already synced', syncedCount: 0 };
+      }
+
+      console.log(`Found ${unsyncedTasks.length} unsynced tasks for user ${userId}`);
+      
+      let syncedCount = 0;
+      let failedCount = 0;
+      const errors = [];
+
+      // Sync each task
+      for (const task of unsyncedTasks) {
+        try {
+          const syncResults = await this.syncTaskToGoogle(task.id, task, userId);
+          
+          if (syncResults.success) {
+            // Update the task with Google sync status
+            await Task.updateGoogleSyncStatus(
+              task.id,
+              true,
+              syncResults.googleTaskId,
+              syncResults.googleEventId
+            );
+            syncedCount++;
+            console.log(`Successfully synced task ${task.id} to Google`);
+          } else {
+            failedCount++;
+            errors.push(`Task ${task.id}: Sync failed`);
+          }
+        } catch (error) {
+          failedCount++;
+          const errorMsg = `Task ${task.id}: ${error.message}`;
+          errors.push(errorMsg);
+          console.warn(`Failed to sync task ${task.id}:`, error.message);
+        }
+      }
+
+      return {
+        success: syncedCount > 0,
+        message: `Synced ${syncedCount} tasks, ${failedCount} failed`,
+        syncedCount,
+        failedCount,
+        errors
+      };
+
+    } catch (error) {
+      console.error('Error syncing all user tasks:', error);
+      return { success: false, message: error.message };
     }
   }
 }

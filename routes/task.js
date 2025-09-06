@@ -10,6 +10,7 @@ router.use(auth);
 // Specific routes first
 router.post('/createTask', upload.single('file'), taskController.createTask);
 router.post('/bulkUpload', upload.single('file'), taskController.bulkUploadTasks);
+router.post('/sync-all-tasks', taskController.syncAllUserTasks);
 router.get('/user/:userId', taskController.displayData);
 router.get('/myTask/:userId', taskController.displayMyTask);
 router.post('/sync-to-google/:taskId', taskController.syncTaskToGoogle);

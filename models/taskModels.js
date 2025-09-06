@@ -143,6 +143,23 @@ return result.recordset;
         await pool.request()
             .input('id', sql.Int, taskId)
             .query(`UPDATE tasks SET google_task_id = NULL WHERE id = @id`);
+    },
+
+    // Get all unsynced tasks for a user (tasks that haven't been synced to Google)
+    async getUnsyncedTasksByUserId(userId) {
+        const pool = await poolPromise;
+        const result = await pool.request()
+            .input('userId', sql.Int, userId)
+            .query(`
+                SELECT t.*, u.FirstName, u.LastName, u.email 
+                FROM tasks t
+                LEFT JOIN Users u ON t.assigned_to = u.id
+                WHERE t.assigned_to = @userId 
+                AND (t.synced_to_google = 0 OR t.synced_to_google IS NULL)
+                AND t.status != 'Completed'
+                ORDER BY t.created_at DESC
+            `);
+        return result.recordset;
     }
 };
 

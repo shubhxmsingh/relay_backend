@@ -70,14 +70,10 @@ const createTask = async (req, res) => {
       };
 
       // Create task in database
-      await Task.create(taskData);
+      const createdTaskId = await Task.create(taskData);
 
-      // Get the created task
-      const tasks = await Task.showData(created_by);
-      const createdTask = tasks.find(
-        (task) =>
-          task.title === title && task.assigned_to === assignedUser.id
-      );
+      // Get the created task details
+      const createdTask = await Task.getTaskById(createdTaskId);
 
       if (createdTask) {
         createdTasks.push(createdTask);
@@ -337,7 +333,10 @@ const updateTask = async (req, res) => {
               updatedTask.google_task_id
             );
           } catch (deleteError) {
-            // Task might not exist, continue
+            // Task might not exist, log and continue
+            if (deleteError.status !== 404) {
+              console.error('Error deleting Google task:', deleteError.message);
+            }
           }
         }
 
@@ -355,7 +354,10 @@ const updateTask = async (req, res) => {
               updatedTask.google_event_id
             );
           } catch (deleteError) {
-            // Event might not exist, continue
+            // Event might not exist, log and continue
+            if (deleteError.status !== 404) {
+              console.error('Error deleting Google Calendar event:', deleteError.message);
+            }
           }
         }
 
@@ -465,6 +467,40 @@ const bulkUploadTasks = async (req, res) => {
     const dataRows = jsonData.slice(1);
     const createdTasks = [];
     const errors = [];
+    
+    // Pre-validate all employees for better performance
+    const employeeValidation = {};
+    const uniqueEmails = [...new Set(dataRows.map(row => {
+      const emailIndex = headers.findIndex(h => h.toLowerCase().includes('email'));
+      return emailIndex >= 0 ? row[emailIndex] : null;
+    }).filter(Boolean))];
+    
+    // Batch validate all unique emails for better performance
+    const emailPromises = uniqueEmails.map(async (email) => {
+      if (email && email.includes('@')) {
+        const trimmedEmail = email.trim();
+        const employee = await User.findByEmail(trimmedEmail);
+        
+        // Fallback: try name lookup if email fails
+        if (!employee) {
+          const emailUsername = trimmedEmail.split('@')[0];
+          const nameParts = emailUsername.split('.');
+          if (nameParts.length >= 2) {
+            const firstName = nameParts[0];
+            const lastName = nameParts.slice(1).join(' ');
+            const fullName = `${firstName} ${lastName}`;
+            return { email, employee: await User.findByName(fullName) };
+          }
+        }
+        return { email, employee };
+      }
+      return { email, employee: null };
+    });
+    
+    const emailResults = await Promise.all(emailPromises);
+    emailResults.forEach(({ email, employee }) => {
+      employeeValidation[email] = employee;
+    });
 
     // Get current user ID from cookies
     const token = req.cookies.token;
@@ -473,13 +509,19 @@ const bulkUploadTasks = async (req, res) => {
     }
 
     const jwt = require("jsonwebtoken");
-    const JWT_SECRET = "vmart@1212";
+    const JWT_SECRET = process.env.JWT_SECRET || "vmart@1212";
     const decoded = jwt.verify(token, JWT_SECRET);
     const created_by = decoded.userId;
 
     // Process each row
     for (let i = 0; i < dataRows.length; i++) {
       const row = dataRows[i];
+      
+      // Skip empty rows
+      if (!row || row.every(cell => !cell || cell.toString().trim() === '')) {
+        continue;
+      }
+      
       const taskData = {};
 
       // Map headers to task fields (support email-based assignee)
@@ -565,26 +607,21 @@ const bulkUploadTasks = async (req, res) => {
 
       // Validate required fields
       if (!taskData.title || !taskData.assigned_to || !taskData.target_date) {
-        errors.push(
-          `Row ${
-            i + 2
-          }: Missing required fields (Title, Assigned To, or Target Date)`
-        );
+        errors.push(`Row ${i + 2}: Missing required fields (Title, Assigned To, or Target Date)`);
         continue;
       }
 
       try {
-        // Resolve employee by email if provided, otherwise fallback to name
+        // Resolve employee using pre-validated data
         let employee = null;
         if (typeof taskData.assigned_to === 'string' && taskData.assigned_to.includes('@')) {
-          employee = await User.findByEmail(taskData.assigned_to.trim());
+          employee = employeeValidation[taskData.assigned_to.trim()];
         } else {
           employee = await User.findByName(taskData.assigned_to);
         }
+        
         if (!employee) {
-          errors.push(
-            `Row ${i + 2}: Assignee "${taskData.assigned_to}" not found`
-          );
+          errors.push(`Row ${i + 2}: Assignee "${taskData.assigned_to}" not found`);
           continue;
         }
 
@@ -598,12 +635,24 @@ const bulkUploadTasks = async (req, res) => {
           department_id = department ? department.id : null;
         }
 
+        // Parse and validate target date
+        let targetDate;
+        try {
+          targetDate = new Date(taskData.target_date);
+          if (isNaN(targetDate.getTime())) {
+            throw new Error('Invalid date format');
+          }
+        } catch (dateError) {
+          errors.push(`Row ${i + 2}: Invalid date format for target_date: "${taskData.target_date}"`);
+          continue;
+        }
+
         // Create task
         const taskToCreate = {
           title: taskData.title,
           description: taskData.description || "",
           status: taskData.status || "Pending",
-          target_date: new Date(taskData.target_date),
+          target_date: targetDate,
           created_by: created_by,
           assigned_to: employee.id,
           department_id: department_id,
@@ -613,17 +662,11 @@ const bulkUploadTasks = async (req, res) => {
           file_attachment: null,
         };
 
-        await Task.create(taskToCreate);
-
-        // Get the created task to sync to Google
-        const tasks = await Task.showData(created_by);
-        const createdTask = tasks.find(
-          (task) =>
-            task.title === taskData.title && task.assigned_to === employee.id
-        );
+        const createdTaskId = await Task.create(taskToCreate);
+        const createdTask = await Task.getTaskById(createdTaskId);
 
         if (createdTask) {
-          // Send assignment email
+          // Send assignment email asynchronously (don't wait)
           if (employee.email) {
             const mailDetails = {
               taskName: createdTask.title,
@@ -640,13 +683,14 @@ const bulkUploadTasks = async (req, res) => {
               taskSummary: createdTask.description || "",
               priority: "Normal",
             };
-            await sendTaskAssignmentEmail(employee.email, mailDetails, {
+            // Send email asynchronously without waiting
+            sendTaskAssignmentEmail(employee.email, mailDetails, {
               fromName: `${decoded.FirstName} ${decoded.LastName}`,
               fromEmail: decoded.email,
-            });
+            }).catch(() => {}); // Ignore email errors
           }
 
-          // Sync to Google services asynchronously
+          // Sync to Google services asynchronously (don't wait)
           GoogleService.syncTaskToGoogle(
             createdTask.id,
             createdTask,
@@ -662,33 +706,52 @@ const bulkUploadTasks = async (req, res) => {
                 );
               }
             })
-            .catch((error) => {
-              if (process.env.NODE_ENV !== "production") {
-                console.error("Error syncing task to Google:", error);
-              }
-            });
+            .catch(() => {}); // Ignore Google sync errors
         }
 
         createdTasks.push({
           title: taskData.title,
           employee: employee.FirstName + " " + employee.LastName,
+          taskId: createdTaskId,
         });
       } catch (err) {
         errors.push(`Row ${i + 2}: ${err.message}`);
       }
     }
 
+    
+    // Create a summary message
+    let summaryMessage = `Bulk upload completed successfully! `;
+    if (createdTasks.length > 0) {
+      summaryMessage += `${createdTasks.length} task(s) created. `;
+    }
+    if (errors.length > 0) {
+      summaryMessage += `${errors.length} error(s) encountered. `;
+    }
+    if (createdTasks.length === 0 && errors.length > 0) {
+      summaryMessage = `Bulk upload failed. ${errors.length} error(s) encountered. Please check the errors and try again.`;
+    }
+    
     res.json({
-      message: "Bulk upload completed",
+      success: createdTasks.length > 0,
+      message: summaryMessage,
       createdCount: createdTasks.length,
+      errorCount: errors.length,
       createdTasks: createdTasks,
       errors: errors,
+      summary: {
+        totalRows: dataRows.length,
+        successfulTasks: createdTasks.length,
+        failedTasks: errors.length,
+        successRate: dataRows.length > 0 ? Math.round((createdTasks.length / dataRows.length) * 100) : 0
+      }
     });
   } catch (err) {
     console.error("Bulk upload error:", err);
     res.status(500).json({ message: "Server error during bulk upload" });
   }
 };
+
 
 module.exports = {
   createTask,

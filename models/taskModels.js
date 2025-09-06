@@ -3,14 +3,14 @@ const sql = require('mssql');
 const { poolPromise } = require('../db');
 
 const Task = {
-    // Insert a new task row
+    // Insert a new task row and return the created task ID
     async create(taskdata) {
         const {
             title, description, status, TaskType, target_date,
             created_by, assigned_to, department_id, kpi, project, file_attachment
         } = taskdata;
         const pool = await poolPromise;
-        await pool.request()
+        const result = await pool.request()
             .input('title', sql.VarChar(255), title)
             .input('description', sql.Text, description)
             .input('status', sql.VarChar(50), status || 'Pending')
@@ -24,8 +24,10 @@ const Task = {
             .input('file_attachment', sql.NVarChar(510), file_attachment)
             .query(`INSERT INTO tasks
                 (title, description, status, target_date, created_by, assigned_to, department_id, created_at, kpi, TaskType, project, file_attachment)
+                OUTPUT INSERTED.id
                 VALUES (@title, @description, @status, @target_date, @created_by, @assigned_to, @department_id, GETDATE(), @kpi, @TaskType, @project, @file_attachment)
             `);
+        return result.recordset[0].id;
     },
 
     // List tasks; optionally filter by creator userId

@@ -342,11 +342,10 @@ class GoogleService {
 
       return { success: true };
     } catch (error) {
-      console.error("Error deleting Google task:", error);
-      // Only log in development
-      // if (process.env.NODE_ENV !== 'production') {
-      //     console.error('Error deleting Google task:', error);
-      // }
+      // Don't log 404 errors as they're expected when task doesn't exist
+      if (error.status !== 404) {
+        console.error("Error deleting Google task:", error.message);
+      }
       throw error;
     }
   }
@@ -399,7 +398,10 @@ class GoogleService {
 
       return { success: true };
     } catch (error) {
-      console.error("Error deleting Google Calendar event:", error);
+      // Don't log 404 errors as they're expected when event doesn't exist
+      if (error.status !== 404) {
+        console.error("Error deleting Google Calendar event:", error.message);
+      }
       throw error;
     }
   }

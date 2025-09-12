@@ -55,6 +55,33 @@ const getDepartmentById = async (req, res) => {
   }
 };
 
+// --- Public self-registration ---
+const registerUser = async (req, res) => {
+  try {
+    const { FirstName, LastName, email, password, department_id } = req.body || {};
+    if (!FirstName || !LastName || !email || !password) {
+      return res.status(400).json({ message: 'Missing required fields' });
+    }
+
+    // Enforce domain allowlist
+    const domain = getEmailDomain(email);
+    if (!ALLOWED_DOMAINS.has(domain)) {
+      return res.status(403).json({ message: 'Email domain is not allowed' });
+    }
+
+    // Unique email check
+    const existing = await User.findByEmail(email);
+    if (existing) {
+      return res.status(409).json({ message: 'Email already registered' });
+    }
+
+    await User.create({ FirstName, LastName, email, password, department_id });
+    return res.status(201).json({ message: 'Account created successfully' });
+  } catch (err) {
+    return res.status(500).json({ message: 'Server error' });
+  }
+};
+
 const createUser = async (req, res) => {
   const { EmpCode } = req.body;
   try {
@@ -395,6 +422,7 @@ const getGoogleConnectionStatus = async (req, res) => {
 module.exports = {
   getDepartments,
   getDepartmentById,
+  registerUser,
   createUser,
   loginUser,
   logoutUser,

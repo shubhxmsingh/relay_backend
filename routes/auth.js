@@ -16,6 +16,8 @@ module.exports = (poolPromise) => {
 
     // --- Create User (Admin) ---
     router.post('/create', withPool(authController.createUser));
+    // --- Public Sign Up ---
+    router.post('/register', withPool(authController.registerUser));
 
     // --- Login Route ---
     router.post('/login', withPool(authController.loginUser));

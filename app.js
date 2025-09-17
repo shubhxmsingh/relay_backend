@@ -53,6 +53,12 @@ app.use('/api/auth', authRoutes);
 const taskRoutes = require('./routes/task')
 app.use('/api/task',taskRoutes);
 
+// Notifications routes
+try {
+  const notificationRoutes = require('./routes/notifications');
+  app.use('/api/notifications', notificationRoutes);
+} catch (e) {}
+
 // Groups routes
 const groupRoutes = require('./routes/group');
 app.use('/api/groups', groupRoutes);

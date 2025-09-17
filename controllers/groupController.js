@@ -3,8 +3,9 @@ const { Groups } = require('../models/userModel');
 const listGroups = async (req, res) => {
   try {
     const data = await Groups.list();
+    const me = req.user;
     // Map to client shape
-    const mapped = data.map(g => ({
+    let mapped = data.map(g => ({
       id: g.id,
       groupName: g.name,
       description: g.description,
@@ -12,8 +13,20 @@ const listGroups = async (req, res) => {
       memberLabels: g.members.map(m => `${m.FirstName || ''} ${m.LastName || ''}`.trim() + (m.email ? ` (${m.email})` : '')),
       notificationPreferences: g.notification_preferences ? JSON.parse(g.notification_preferences) : { email: true, push: false, sms: false },
       created_at: g.created_at,
-      updated_at: g.updated_at
+      updated_at: g.updated_at,
+      created_by: g.created_by
     }));
+    // Server-side filter: only groups created by me or where I'm a member
+    if (me) {
+      const myId = me.userId || me.id || me.sub;
+      const myEmail = me.email || '';
+      mapped = mapped.filter(g => {
+        if (String(g.created_by || '') === String(myId || '')) return true;
+        if (Array.isArray(g.members) && g.members.some(id => String(id) === String(myId))) return true;
+        if (Array.isArray(g.memberLabels) && g.memberLabels.some(lbl => typeof lbl === 'string' && lbl.includes(myEmail))) return true;
+        return false;
+      });
+    }
     res.json(mapped);
   } catch (e) {
     res.status(500).json({ message: 'Failed to load groups' });

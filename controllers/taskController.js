@@ -1,5 +1,6 @@
 // Task controller: handles CRUD, listing, bulk upload and Google sync flows
 const { Task } = require("../models/taskModels");
+const { Notifications } = require('../models/notificationModel');
 const { sql, poolPromise } = require("../db");
 const GoogleService = require("../services/googleService");
 const { sendOTPEmail, sendTaskAssignmentEmail } = require("../utils/email");
@@ -108,6 +109,19 @@ const createTask = async (req, res) => {
               : undefined,
             fromEmail: creatorUser?.email,
           });
+        }
+
+        // Persist notification for assignee
+        try {
+          await Notifications.create({
+            userId: assignedUser.id,
+            type: 'task_assigned',
+            title: 'New task assigned',
+            message: createdTask.title ? `"${createdTask.title}" has been assigned to you.` : 'A new task has been assigned to you.',
+            meta: { taskId: createdTask.id, taskTitle: createdTask.title, assignedToId: assignedUser.id, assignerName: creatorUser ? `${creatorUser.FirstName || ''} ${creatorUser.LastName || ''}`.trim() : undefined }
+          });
+        } catch (e) {
+          console.error('Notification create (task_assigned) failed:', e?.message);
         }
 
         // Sync to Google services asynchronously
@@ -382,6 +396,42 @@ const updateTask = async (req, res) => {
       }
     }
 
+    // Create server-side notifications
+    try {
+      const actorName = (req.user && `${req.user.FirstName || ''} ${req.user.LastName || ''}`.trim()) || undefined;
+      const statusChanged = status && currentTask.status && status !== currentTask.status;
+      // Notify assignee about generic update (only when status did not change)
+      if (updatedTask.assigned_to && !statusChanged) {
+        await Notifications.create({
+          userId: updatedTask.assigned_to,
+          type: 'task_updated',
+          title: 'Task updated',
+          message: updatedTask.title ? `"${updatedTask.title}" has been updated.` : 'Task has been updated.',
+          meta: { taskId: updatedTask.id, taskTitle: updatedTask.title, actorName }
+        });
+      }
+      // Status change -> notify creator (assigner) with tailored message
+      if (statusChanged && currentTask.created_by) {
+        await Notifications.create({
+          userId: currentTask.created_by,
+          type: 'task_status_changed',
+          title: 'Status updated',
+          message: `${actorName || 'User'} has updated the task status to ${status} for ${updatedTask.title ? '"' + updatedTask.title + '"' : 'a task'} given by you.`,
+          meta: { taskId: updatedTask.id, previousStatus: currentTask.status, newStatus: status, actorId: req.user?.userId, taskTitle: updatedTask.title, actorName }
+        });
+      }
+      // Reassignment -> notify new assignee
+      if (assigned_to && String(currentTask.assigned_to || '') !== String(assigned_to)) {
+        await Notifications.create({
+          userId: parseInt(assigned_to, 10),
+          type: 'task_assigned',
+          title: 'Task reassigned',
+          message: updatedTask.title ? `"${updatedTask.title}" has been assigned to you.` : 'Task has been reassigned to you.',
+          meta: { taskId: updatedTask.id, previousAssigneeId: currentTask.assigned_to, newAssigneeId: parseInt(assigned_to, 10), taskTitle: updatedTask.title, assignerName: actorName }
+        });
+      }
+    } catch {}
+
     res.json({ message: "Task updated successfully", task: updatedTask });
   } catch (err) {
     console.error("Error updating task:", err);
@@ -451,6 +501,20 @@ const deleteTask = async (req, res) => {
 
     // Delete task from database
     await Task.deleteTask(taskId);
+
+    // Notify assignee about deletion
+    try {
+      if (currentTask.assigned_to) {
+        const actorName = (req.user && `${req.user.FirstName || ''} ${req.user.LastName || ''}`.trim()) || undefined;
+        await Notifications.create({
+          userId: currentTask.assigned_to,
+          type: 'task_deleted',
+          title: 'Task deleted',
+          message: currentTask.title ? `"${currentTask.title}" has been deleted.` : 'A task has been deleted.',
+          meta: { taskId: currentTask.id, taskTitle: currentTask.title, actorName }
+        });
+      }
+    } catch {}
 
     res.json({ message: "Task deleted successfully" });
   } catch (err) {

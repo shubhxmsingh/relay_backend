@@ -7,6 +7,8 @@ const fs = require('fs');
 const cookieParser = require('cookie-parser');
 
 const app = express();
+// Trust proxy so secure cookies and same-site work behind proxies/CDNs (production)
+app.set('trust proxy', 1);
 
 // CORS: allow multiple origins (dev + deployed)
 const allowedOrigins = [
@@ -53,11 +55,9 @@ app.use('/api/auth', authRoutes);
 const taskRoutes = require('./routes/task')
 app.use('/api/task',taskRoutes);
 
-// Notifications routes
-try {
-  const notificationRoutes = require('./routes/notifications');
-  app.use('/api/notifications', notificationRoutes);
-} catch (e) {}
+// Notifications routes (fail fast if route cannot mount)
+const notificationRoutes = require('./routes/notifications');
+app.use('/api/notifications', notificationRoutes);
 
 // Groups routes
 const groupRoutes = require('./routes/group');

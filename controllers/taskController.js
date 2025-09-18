@@ -291,6 +291,7 @@ const updateTask = async (req, res) => {
     department_id,
     kpi,
     project,
+    statusRemark,
   } = req.body;
 
   try {
@@ -402,33 +403,48 @@ const updateTask = async (req, res) => {
       const statusChanged = status && currentTask.status && status !== currentTask.status;
       // Notify assignee about generic update (only when status did not change)
       if (updatedTask.assigned_to && !statusChanged) {
-        await Notifications.create({
+        try {
+          await Notifications.create({
           userId: updatedTask.assigned_to,
           type: 'task_updated',
           title: 'Task updated',
           message: updatedTask.title ? `"${updatedTask.title}" has been updated.` : 'Task has been updated.',
           meta: { taskId: updatedTask.id, taskTitle: updatedTask.title, actorName }
-        });
+          });
+        } catch (e) {
+          console.error('Notification create (task_updated) failed:', e?.message);
+        }
       }
       // Status change -> notify creator (assigner) with tailored message
       if (statusChanged && currentTask.created_by) {
-        await Notifications.create({
-          userId: currentTask.created_by,
-          type: 'task_status_changed',
-          title: 'Status updated',
-          message: `${actorName || 'User'} has updated the task status to ${status} for ${updatedTask.title ? '"' + updatedTask.title + '"' : 'a task'} given by you.`,
-          meta: { taskId: updatedTask.id, previousStatus: currentTask.status, newStatus: status, actorId: req.user?.userId, taskTitle: updatedTask.title, actorName }
-        });
+        const remarkSuffix = (status === 'Hold' || status === 'Overaging') && statusRemark
+          ? ` Remark: ${statusRemark}`
+          : '';
+        try {
+          await Notifications.create({
+            userId: currentTask.created_by,
+            type: 'task_status_changed',
+            title: 'Status updated',
+            message: `${actorName || 'User'} has updated the task status to ${status} for ${updatedTask.title ? '"' + updatedTask.title + '"' : 'a task'} given by you.${remarkSuffix}`,
+            meta: { taskId: updatedTask.id, previousStatus: currentTask.status, newStatus: status, actorId: req.user?.userId, taskTitle: updatedTask.title, actorName, statusRemark }
+          });
+        } catch (e) {
+          console.error('Notification create (task_status_changed) failed:', e?.message);
+        }
       }
       // Reassignment -> notify new assignee
       if (assigned_to && String(currentTask.assigned_to || '') !== String(assigned_to)) {
-        await Notifications.create({
-          userId: parseInt(assigned_to, 10),
-          type: 'task_assigned',
-          title: 'Task reassigned',
-          message: updatedTask.title ? `"${updatedTask.title}" has been assigned to you.` : 'Task has been reassigned to you.',
-          meta: { taskId: updatedTask.id, previousAssigneeId: currentTask.assigned_to, newAssigneeId: parseInt(assigned_to, 10), taskTitle: updatedTask.title, assignerName: actorName }
-        });
+        try {
+          await Notifications.create({
+            userId: parseInt(assigned_to, 10),
+            type: 'task_assigned',
+            title: 'Task reassigned',
+            message: updatedTask.title ? `"${updatedTask.title}" has been assigned to you.` : 'Task has been reassigned to you.',
+            meta: { taskId: updatedTask.id, previousAssigneeId: currentTask.assigned_to, newAssigneeId: parseInt(assigned_to, 10), taskTitle: updatedTask.title, assignerName: actorName }
+          });
+        } catch (e) {
+          console.error('Notification create (task_assigned - reassignment) failed:', e?.message);
+        }
       }
     } catch {}
 
@@ -514,7 +530,9 @@ const deleteTask = async (req, res) => {
           meta: { taskId: currentTask.id, taskTitle: currentTask.title, actorName }
         });
       }
-    } catch {}
+    } catch (e) {
+      console.error('Notification create (task_deleted) failed:', e?.message);
+    }
 
     res.json({ message: "Task deleted successfully" });
   } catch (err) {

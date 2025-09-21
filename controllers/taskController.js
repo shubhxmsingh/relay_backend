@@ -279,6 +279,23 @@ const syncTaskToGoogle = async (req, res) => {
   }
 };
 
+const getTaskById = async (req, res) => {
+  const taskId = parseInt(req.params.taskId);
+
+  try {
+    const task = await Task.getTaskById(taskId);
+    
+    if (!task) {
+      return res.status(404).json({ error: "Task not found" });
+    }
+
+    res.json(task);
+  } catch (error) {
+    console.error("Error fetching task:", error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
 const updateTask = async (req, res) => {
   const taskId = parseInt(req.params.taskId);
   const {
@@ -293,6 +310,12 @@ const updateTask = async (req, res) => {
     project,
     statusRemark,
   } = req.body;
+
+  // Validate statusRemark length (max 2000 characters)
+  if (statusRemark && statusRemark.length > 2000) {
+    return res.status(400).json({ error: "Status remark cannot exceed 2000 characters" });
+  }
+
 
   try {
     // Check if task exists and get current data
@@ -318,17 +341,23 @@ const updateTask = async (req, res) => {
     }
 
     // Update task in database
-    await Task.updateTask(taskId, {
-      title,
-      description,
-      status,
-      TaskType,
-      target_date,
-      assigned_to: parseInt(assigned_to),
-      department_id,
-      kpi,
-      project,
-    });
+    try {
+      await Task.updateTask(taskId, {
+        title,
+        description,
+        status,
+        TaskType,
+        target_date,
+        assigned_to: parseInt(assigned_to),
+        department_id,
+        kpi,
+        project,
+        statusRemark,
+      });
+    } catch (updateError) {
+      console.error("Error updating task in database:", updateError);
+      return res.status(500).json({ error: "Failed to update task in database" });
+    }
 
     // Get updated task data
     const updatedTask = await Task.getTaskById(taskId);
@@ -887,6 +916,7 @@ module.exports = {
   displayTask,
   displayMyTask,
   syncTaskToGoogle,
+  getTaskById,
   updateTask,
   deleteTask,
   bulkUploadTasks,

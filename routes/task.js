@@ -16,6 +16,7 @@ router.get('/myTask/:userId', taskController.displayMyTask);
 router.post('/sync-to-google/:taskId', taskController.syncTaskToGoogle);
 
 // Generic task routes last (to avoid conflicts)
+router.get('/:taskId', taskController.getTaskById);
 router.put('/:taskId', taskController.updateTask);
 router.delete('/:taskId', taskController.deleteTask);
 

@@ -90,34 +90,43 @@ return result.recordset;
     async updateTask(taskId, taskData) {
         const {
             title, description, status, TaskType, target_date,
-            assigned_to, department_id, kpi, project
+            assigned_to, department_id, kpi, project, statusRemark
         } = taskData;
         
-        const pool = await poolPromise;
-        await pool.request()
-            .input('id', sql.Int, taskId)
-            .input('title', sql.VarChar(255), title)
-            .input('description', sql.Text, description)
-            .input('status', sql.VarChar(50), status)
-            .input('target_date', sql.Date, target_date)
-            .input('assigned_to', sql.Int, assigned_to)
-            .input('department_id', sql.Int, department_id || null)
-            .input('kpi', sql.VarChar(100), kpi || null)
-            .input('TaskType', sql.VarChar(100), TaskType)
-            .input('project', sql.VarChar(100), project)
-            .query(`UPDATE tasks SET 
-                title = @title, 
-                description = @description, 
-                status = @status, 
-                target_date = @target_date, 
-                assigned_to = @assigned_to, 
-                department_id = @department_id, 
-                kpi = @kpi, 
-                TaskType = @TaskType, 
-                project = @project
-                WHERE id = @id
-            `);
-        
+        try {
+            const pool = await poolPromise;
+            
+            const result = await pool.request()
+                .input('id', sql.Int, taskId)
+                .input('title', sql.VarChar(255), title)
+                .input('description', sql.Text, description)
+                .input('status', sql.VarChar(50), status)
+                .input('target_date', sql.Date, target_date)
+                .input('assigned_to', sql.Int, assigned_to)
+                .input('department_id', sql.Int, department_id || null)
+                .input('kpi', sql.VarChar(100), kpi || null)
+                .input('TaskType', sql.VarChar(100), TaskType)
+                .input('project', sql.VarChar(100), project)
+                .input('statusRemark', sql.Text, statusRemark || null)
+                .query(`UPDATE tasks SET 
+                    title = @title, 
+                    description = @description, 
+                    status = @status, 
+                    target_date = @target_date, 
+                    assigned_to = @assigned_to, 
+                    department_id = @department_id, 
+                    kpi = @kpi, 
+                    TaskType = @TaskType, 
+                    project = @project,
+                    statusRemark = @statusRemark
+                    WHERE id = @id
+                `);
+                
+            return result;
+        } catch (error) {
+            console.error('Error updating task:', error);
+            throw error;
+        }
     },
 
     // Hard delete a task by ID

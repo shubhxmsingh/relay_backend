@@ -63,6 +63,10 @@ app.use('/api/notifications', notificationRoutes);
 const groupRoutes = require('./routes/group');
 app.use('/api/groups', groupRoutes);
 
+// Project routes
+const projectRoutes = require('./routes/project');
+app.use('/api/projects', projectRoutes);
+
 // Health check
 app.get('/', (req, res) => {
   res.send('API is running');

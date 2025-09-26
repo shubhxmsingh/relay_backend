@@ -1,11 +1,89 @@
 // Task controller: handles CRUD, listing, bulk upload and Google sync flows
-const { Task } = require("../models/taskModels");
-const { Notifications } = require('../models/notificationModel');
-const { sql, poolPromise } = require("../db");
+const { Task: STask, User: SUser, Group: SGroup, Department: SDepartment, Notification: SNotification, Project: SProject } = require("../sequelize-models");
+const { decodeToken } = require("../utils/jwt");
 const GoogleService = require("../services/googleService");
 const { sendOTPEmail, sendTaskAssignmentEmail } = require("../utils/email");
-const { User } = require("../models/userModel");
 const XLSX = require("xlsx");
+
+// Helper: Notifications wrapper using Sequelize Notification
+const Notifications = {
+  async create({ userId, type, title, message, meta }) {
+    try {
+      await SNotification.create({
+        user_id: userId,
+        type: type || 'info',
+        title: title || '',
+        message: message || null,
+        metadata: meta ? JSON.stringify(meta) : null,
+      });
+    } catch (e) {
+      // Keep behavior: best-effort notifications
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn('Notification create failed:', e?.message);
+      }
+    }
+  }
+};
+
+// Backward-compat shim to reuse existing function names via Sequelize
+const Task = {
+  async create(data) {
+    const row = await STask.create(data);
+    return row.id;
+  },
+  async getTaskById(id) {
+    return await STask.findByPk(id);
+  },
+  async updateTask(id, data) {
+    await STask.update(data, { where: { id } });
+  },
+  async deleteTask(id) {
+    await STask.destroy({ where: { id } });
+  },
+  async updateGoogleSyncStatus(id, synced, googleTaskId, googleEventId) {
+    await STask.update({
+      synced_to_google: !!synced,
+      google_task_id: googleTaskId || null,
+      google_event_id: googleEventId || null,
+    }, { where: { id } });
+  },
+  async clearInvalidGoogleTaskId(id) {
+    await STask.update({ google_task_id: null }, { where: { id } });
+  },
+  async showData(userId = null) {
+    const where = userId ? { assigned_by: userId } : {};
+    const rows = await STask.findAll({
+      where,
+      include: [{ model: SUser, as: 'assignee', attributes: ['id','first_name','last_name','email'] }],
+      order: [['created_at','DESC']]
+    });
+    // Preserve legacy shape additions (FirstName/LastName/email from assignee)
+    return rows.map(r => ({
+      ...r.toJSON(),
+      FirstName: r.assignee?.first_name,
+      LastName: r.assignee?.last_name,
+      email: r.assignee?.email,
+    }));
+  }
+};
+
+// Helpers for user/department lookups using Sequelize
+async function findUserById(userId) {
+  return await SUser.findByPk(userId);
+}
+async function findUserByEmail(email) {
+  return await SUser.findOne({ where: { email } });
+}
+async function findUserByName(fullName) {
+  if (!fullName) return null;
+  const [first, ...rest] = String(fullName).trim().split(/\s+/);
+  const last = rest.join(' ');
+  return await SUser.findOne({ where: { first_name: first || null, last_name: last || null } });
+}
+async function findDepartmentByName(name) {
+  if (!name) return null;
+  return await SDepartment.findOne({ where: { name } });
+}
 
 // Create a task and optionally sync to Google for the assigned user
 const createTask = async (req, res) => {
@@ -13,13 +91,13 @@ const createTask = async (req, res) => {
     title,
     description,
     status,
-    target_date,
-    created_by,
+    due_date,
+    created_by, // legacy name; mapped to assigned_by
     assigned_to,
     department_id,
     kpi,
-    TaskType,
-    project,
+    priority,
+    project_id,
     group_id, // New field for group assignments
   } = req.body;
 
@@ -33,17 +111,17 @@ const createTask = async (req, res) => {
     // Check if this is a group assignment
     if (group_id) {
       isGroupAssignment = true;
-      // Fetch group members
-      const { Groups } = require("../models/userModel");
-      groupData = await Groups.getById(group_id);
-      if (groupData && groupData.members && groupData.members.length > 0) {
-        assignedUsers = groupData.members;
+      // Fetch group with members via Sequelize
+      const group = await SGroup.findByPk(group_id, { include: [{ model: SUser, as: 'members' }] });
+      if (group && group.members && group.members.length > 0) {
+        groupData = { id: group.id, name: group.name, members: group.members.map(m => m.toJSON()) };
+        assignedUsers = group.members;
       } else {
         return res.status(400).json({ error: "Group not found or has no members" });
       }
     } else if (assigned_to) {
       // Single user assignment
-      const assignedUser = await User.findById(assigned_to);
+      const assignedUser = await findUserById(assigned_to);
       if (assignedUser) {
         assignedUsers = [assignedUser];
       }
@@ -52,7 +130,7 @@ const createTask = async (req, res) => {
     }
 
     const createdTasks = [];
-    const creatorUser = await User.findById(created_by);
+    const creatorUser = created_by ? await findUserById(created_by) : (req.user ? await findUserById(req.user.userId) : null);
 
     // Create tasks for each assigned user
     for (const assignedUser of assignedUsers) {
@@ -60,13 +138,13 @@ const createTask = async (req, res) => {
         title,
         description,
         status,
-        target_date,
-        created_by,
+        due_date,
+        assigned_by: created_by || req.user?.userId,
         assigned_to: assignedUser.id,
         department_id,
         kpi,
-        TaskType,
-        project,
+        priority,
+        project_id: project_id || null,
         file_attachment,
       };
 
@@ -83,29 +161,29 @@ const createTask = async (req, res) => {
         if (assignedUser.email) {
           const mailDetails = {
             taskName: createdTask.title,
-            targetDate: createdTask.target_date
-              ? new Date(createdTask.target_date).toLocaleDateString()
+            targetDate: createdTask.due_date
+              ? new Date(createdTask.due_date).toLocaleDateString()
               : "-",
             assignedBy: creatorUser
-              ? `${creatorUser.FirstName} ${creatorUser.LastName}`
+              ? `${creatorUser.first_name || creatorUser.FirstName || ''} ${creatorUser.last_name || creatorUser.LastName || ''}`.trim()
               : "Unknown",
             assignedDate: createdTask.created_at
               ? new Date(createdTask.created_at).toLocaleDateString()
               : new Date().toLocaleDateString(),
-            employeeName: `${assignedUser.FirstName || ""} ${
-              assignedUser.LastName || ""
+            employeeName: `${assignedUser.first_name || assignedUser.FirstName || ""} ${
+              assignedUser.last_name || assignedUser.LastName || ""
             }`.trim(),
             taskSummary: createdTask.description || "",
             priority: "Normal",
             // Add group information if this is a group assignment
             isGroupAssignment,
             groupName: isGroupAssignment && groupData ? groupData.name : undefined,
-            groupMembers: isGroupAssignment && groupData ? groupData.members?.map(m => `${m.FirstName} ${m.LastName}`).join(', ') : undefined,
+            groupMembers: isGroupAssignment && groupData ? groupData.members?.map(m => `${m.first_name || m.FirstName || ''} ${m.last_name || m.LastName || ''}`.trim()).join(', ') : undefined,
           };
 
           await sendTaskAssignmentEmail(assignedUser.email, mailDetails, {
             fromName: creatorUser
-              ? `${creatorUser.FirstName} ${creatorUser.LastName}`
+              ? `${creatorUser.first_name || creatorUser.FirstName || ''} ${creatorUser.last_name || creatorUser.LastName || ''}`.trim()
               : undefined,
             fromEmail: creatorUser?.email,
           });
@@ -118,7 +196,7 @@ const createTask = async (req, res) => {
             type: 'task_assigned',
             title: 'New task assigned',
             message: createdTask.title ? `"${createdTask.title}" has been assigned to you.` : 'A new task has been assigned to you.',
-            meta: { taskId: createdTask.id, taskTitle: createdTask.title, assignedToId: assignedUser.id, assignerName: creatorUser ? `${creatorUser.FirstName || ''} ${creatorUser.LastName || ''}`.trim() : undefined }
+            meta: { taskId: createdTask.id, taskTitle: createdTask.title, assignedToId: assignedUser.id, assignerName: creatorUser ? `${(creatorUser.first_name || creatorUser.FirstName || '')} ${(creatorUser.last_name || creatorUser.LastName || '')}`.trim() : undefined }
           });
         } catch (e) {
           console.error('Notification create (task_assigned) failed:', e?.message);
@@ -167,8 +245,22 @@ const createTask = async (req, res) => {
 
 const displayData = async (req, res) => {
   try {
-    const userId = req.params.userId ? parseInt(req.params.userId, 10) : null;
-    const result = await Task.showData(userId);
+    const userId = req.params.userId || req.query.userId || req.user?.userId || null;
+    const rows = await STask.findAll({
+      where: userId ? { assigned_by: userId } : {},
+      include: [
+        { model: SUser, as: 'assignee', attributes: ['id','first_name','last_name','email'] },
+        { model: SProject, as: 'project', attributes: ['id','name','department_id'] },
+      ],
+      order: [['created_at','DESC']]
+    });
+    const result = rows.map(r => ({
+      ...r.toJSON(),
+      FirstName: r.assignee?.first_name,
+      LastName: r.assignee?.last_name,
+      email: r.assignee?.email,
+      project_name: r.project?.name,
+    }));
     res.json(result);
   } catch (err) {
     console.error("Error fetching user tasks:", err);
@@ -177,29 +269,31 @@ const displayData = async (req, res) => {
 };
 
 const displayTask = async (req, res) => {
-  const userId = req.params.userId;
+  const userId = req.params.userId || req.query.userId || req.user?.userId || null;
 
   try {
-    const pool = await poolPromise;
-    const result = await pool.request().input("userId", sql.VarChar, userId)
-      .query(`  SELECT 
-      t.*, 
-      creator.FirstName AS GivenByFirstName, 
-      creator.LastName AS GivenByLastName,
-      creator.email AS GivenByEmail,
-      assigned.FirstName AS FirstName,
-      assigned.LastName AS LastName,
-      assigned.email AS email
-    FROM 
-      tasks t
-    LEFT JOIN 
-      users creator ON t.created_by = creator.id
-    LEFT JOIN 
-      users assigned ON t.assigned_to = assigned.id
-    WHERE 
-      t.created_by = @userId`);
+    const rows = await STask.findAll({
+      where: userId ? { assigned_by: userId } : {},
+      include: [
+        { model: SUser, as: 'givenBy', attributes: ['first_name','last_name','email'] },
+        { model: SUser, as: 'assignee', attributes: ['first_name','last_name','email'] },
+        { model: SProject, as: 'project', attributes: ['id','name','department_id'] },
+      ],
+      order: [['created_at','DESC']]
+    });
 
-    res.json(result.recordset);
+    const result = rows.map(r => ({
+      ...r.toJSON(),
+      GivenByFirstName: r.givenBy?.first_name,
+      GivenByLastName: r.givenBy?.last_name,
+      GivenByEmail: r.givenBy?.email,
+      FirstName: r.assignee?.first_name,
+      LastName: r.assignee?.last_name,
+      email: r.assignee?.email,
+      project_name: r.project?.name,
+    }));
+
+    res.json(result);
   } catch (err) {
     console.error("Error fetching tasks:", err);
     res.status(500).json({ error: "Internal server error" });
@@ -207,29 +301,31 @@ const displayTask = async (req, res) => {
 };
 
 const displayMyTask = async (req, res) => {
-  const userId = req.params.userId;
+  const userId = req.params.userId || req.query.userId || req.user?.userId || null;
 
   try {
-    const pool = await poolPromise;
-    const result = await pool.request().input("userId", sql.VarChar, userId)
-      .query(`  SELECT 
-      t.*, 
-      creator.FirstName AS GivenByFirstName, 
-      creator.LastName AS GivenByLastName,
-      creator.email AS GivenByEmail,
-      assigned.FirstName AS FirstName,
-      assigned.LastName AS LastName,
-      assigned.email AS email
-    FROM 
-      tasks t
-    LEFT JOIN 
-      users creator ON t.created_by = creator.id
-    LEFT JOIN 
-      users assigned ON t.assigned_to = assigned.id
-    WHERE 
-      t.assigned_to = @userId`);
+    const rows = await STask.findAll({
+      where: userId ? { assigned_to: userId } : {},
+      include: [
+        { model: SUser, as: 'givenBy', attributes: ['first_name','last_name','email'] },
+        { model: SUser, as: 'assignee', attributes: ['first_name','last_name','email'] },
+        { model: SProject, as: 'project', attributes: ['id','name','department_id'] },
+      ],
+      order: [['created_at','DESC']]
+    });
 
-    res.json(result.recordset);
+    const result = rows.map(r => ({
+      ...r.toJSON(),
+      GivenByFirstName: r.givenBy?.first_name,
+      GivenByLastName: r.givenBy?.last_name,
+      GivenByEmail: r.givenBy?.email,
+      FirstName: r.assignee?.first_name,
+      LastName: r.assignee?.last_name,
+      email: r.assignee?.email,
+      project_name: r.project?.name,
+    }));
+
+    res.json(result);
   } catch (err) {
     console.error("Error fetching my tasks:", err);
     res.status(500).json({ error: "Internal server error" });
@@ -240,7 +336,7 @@ const displayMyTask = async (req, res) => {
 const syncTaskToGoogle = async (req, res) => {
   try {
     const { taskId } = req.params;
-    const task = await Task.getTaskById(parseInt(taskId));
+    const task = await Task.getTaskById(taskId);
 
     if (!task) {
       return res.status(404).json({ message: "Task not found" });
@@ -280,7 +376,7 @@ const syncTaskToGoogle = async (req, res) => {
 };
 
 const getTaskById = async (req, res) => {
-  const taskId = parseInt(req.params.taskId);
+  const taskId = req.params.taskId;
 
   try {
     const task = await Task.getTaskById(taskId);
@@ -297,17 +393,17 @@ const getTaskById = async (req, res) => {
 };
 
 const updateTask = async (req, res) => {
-  const taskId = parseInt(req.params.taskId);
+  const taskId = req.params.taskId;
   const {
     title,
     description,
     status,
-    TaskType,
-    target_date,
+    priority,
+    due_date,
     assigned_to,
     department_id,
     kpi,
-    project,
+    project_id,
     statusRemark,
   } = req.body;
 
@@ -327,13 +423,11 @@ const updateTask = async (req, res) => {
 
     // Check if user is authorized to edit this task (creator or assigned user)
     const currentUserId = req.user?.userId ?? req.body.currentUserId;
-    const normalizedCurrentUserId = currentUserId
-      ? parseInt(currentUserId, 10)
-      : undefined;
+    const normalizedCurrentUserId = currentUserId ? String(currentUserId) : undefined;
     if (
       normalizedCurrentUserId === undefined ||
-      (parseInt(currentTask.created_by, 10) !== normalizedCurrentUserId &&
-        parseInt(currentTask.assigned_to, 10) !== normalizedCurrentUserId)
+      (String(currentTask.assigned_by || currentTask.created_by || '') !== normalizedCurrentUserId &&
+        String(currentTask.assigned_to || '') !== normalizedCurrentUserId)
     ) {
       return res
         .status(403)
@@ -346,12 +440,12 @@ const updateTask = async (req, res) => {
         title,
         description,
         status,
-        TaskType,
-        target_date,
-        assigned_to: parseInt(assigned_to),
+        priority,
+        due_date,
+        assigned_to: assigned_to || currentTask.assigned_to,
         department_id,
         kpi,
-        project,
+        project_id,
         statusRemark,
       });
     } catch (updateError) {
@@ -428,7 +522,7 @@ const updateTask = async (req, res) => {
 
     // Create server-side notifications
     try {
-      const actorName = (req.user && `${req.user.FirstName || ''} ${req.user.LastName || ''}`.trim()) || undefined;
+      const actorName = (req.user && `${req.user.first_name || req.user.FirstName || ''} ${req.user.last_name || req.user.LastName || ''}`.trim()) || undefined;
       const statusChanged = status && currentTask.status && status !== currentTask.status;
       // Notify assignee about generic update (only when status did not change)
       if (updatedTask.assigned_to && !statusChanged) {
@@ -445,13 +539,13 @@ const updateTask = async (req, res) => {
         }
       }
       // Status change -> notify creator (assigner) with tailored message
-      if (statusChanged && currentTask.created_by) {
+      if (statusChanged && (currentTask.assigned_by || currentTask.created_by)) {
         const remarkSuffix = (status === 'Hold' || status === 'Overaging') && statusRemark
           ? ` Remark: ${statusRemark}`
           : '';
         try {
           await Notifications.create({
-            userId: currentTask.created_by,
+            userId: currentTask.assigned_by || currentTask.created_by,
             type: 'task_status_changed',
             title: 'Status updated',
             message: `${actorName || 'User'} has updated the task status to ${status} for ${updatedTask.title ? '"' + updatedTask.title + '"' : 'a task'} given by you.${remarkSuffix}`,
@@ -465,11 +559,11 @@ const updateTask = async (req, res) => {
       if (assigned_to && String(currentTask.assigned_to || '') !== String(assigned_to)) {
         try {
           await Notifications.create({
-            userId: parseInt(assigned_to, 10),
+            userId: assigned_to,
             type: 'task_assigned',
             title: 'Task reassigned',
             message: updatedTask.title ? `"${updatedTask.title}" has been assigned to you.` : 'Task has been reassigned to you.',
-            meta: { taskId: updatedTask.id, previousAssigneeId: currentTask.assigned_to, newAssigneeId: parseInt(assigned_to, 10), taskTitle: updatedTask.title, assignerName: actorName }
+            meta: { taskId: updatedTask.id, previousAssigneeId: currentTask.assigned_to, newAssigneeId: assigned_to, taskTitle: updatedTask.title, assignerName: actorName }
           });
         } catch (e) {
           console.error('Notification create (task_assigned - reassignment) failed:', e?.message);
@@ -485,7 +579,7 @@ const updateTask = async (req, res) => {
 };
 
 const deleteTask = async (req, res) => {
-  const taskId = parseInt(req.params.taskId);
+  const taskId = req.params.taskId;
 
   try {
     // Check if task exists and get current data
@@ -496,11 +590,9 @@ const deleteTask = async (req, res) => {
 
     // Check if user is authorized to delete this task (creator only)
     const currentUserId = req.user?.userId ?? req.body.currentUserId;
-    const normalizedCurrentUserId = currentUserId
-      ? parseInt(currentUserId, 10)
-      : undefined;
+    const normalizedCurrentUserId = currentUserId ? String(currentUserId) : undefined;
 
-    if (parseInt(currentTask.created_by, 10) !== normalizedCurrentUserId) {
+    if (String(currentTask.assigned_by || currentTask.created_by || '') !== normalizedCurrentUserId) {
       return res
         .status(403)
         .json({ error: "Not authorized to delete this task" });
@@ -550,7 +642,7 @@ const deleteTask = async (req, res) => {
     // Notify assignee about deletion
     try {
       if (currentTask.assigned_to) {
-        const actorName = (req.user && `${req.user.FirstName || ''} ${req.user.LastName || ''}`.trim()) || undefined;
+        const actorName = (req.user && `${req.user.first_name || req.user.FirstName || ''} ${req.user.last_name || req.user.LastName || ''}`.trim()) || undefined;
         await Notifications.create({
           userId: currentTask.assigned_to,
           type: 'task_deleted',
@@ -604,7 +696,7 @@ const bulkUploadTasks = async (req, res) => {
     const emailPromises = uniqueEmails.map(async (email) => {
       if (email && email.includes('@')) {
         const trimmedEmail = email.trim();
-        const employee = await User.findByEmail(trimmedEmail);
+        const employee = await findUserByEmail(trimmedEmail);
         
         // Fallback: try name lookup if email fails
         if (!employee) {
@@ -614,7 +706,7 @@ const bulkUploadTasks = async (req, res) => {
             const firstName = nameParts[0];
             const lastName = nameParts.slice(1).join(' ');
             const fullName = `${firstName} ${lastName}`;
-            return { email, employee: await User.findByName(fullName) };
+            return { email, employee: await findUserByName(fullName) };
           }
         }
         return { email, employee };
@@ -633,10 +725,8 @@ const bulkUploadTasks = async (req, res) => {
       return res.status(401).json({ message: "Not authenticated" });
     }
 
-    const jwt = require("jsonwebtoken");
-    const JWT_SECRET = process.env.JWT_SECRET || "vmart@1212";
-    const decoded = jwt.verify(token, JWT_SECRET);
-    const created_by = decoded.userId;
+    const decoded = decodeToken(token);
+    const assigned_by = decoded.userId;
 
     // Process each row
     for (let i = 0; i < dataRows.length; i++) {
@@ -706,7 +796,7 @@ const bulkUploadTasks = async (req, res) => {
               const d = new Date(str);
               return isNaN(d.getTime()) ? str : d.toISOString().slice(0,10);
             };
-            taskData.target_date = toISO(value);
+            taskData.due_date = toISO(value);
             break;
           case "task_type":
           case "task type":
@@ -731,8 +821,8 @@ const bulkUploadTasks = async (req, res) => {
       });
 
       // Validate required fields
-      if (!taskData.title || !taskData.assigned_to || !taskData.target_date) {
-        errors.push(`Row ${i + 2}: Missing required fields (Title, Assigned To, or Target Date)`);
+      if (!taskData.title || !taskData.assigned_to || !taskData.due_date) {
+        errors.push(`Row ${i + 2}: Missing required fields (Title, Assigned To, or Due Date)`);
         continue;
       }
 
@@ -742,7 +832,7 @@ const bulkUploadTasks = async (req, res) => {
         if (typeof taskData.assigned_to === 'string' && taskData.assigned_to.includes('@')) {
           employee = employeeValidation[taskData.assigned_to.trim()];
         } else {
-          employee = await User.findByName(taskData.assigned_to);
+          employee = await findUserByName(taskData.assigned_to);
         }
         
         if (!employee) {
@@ -753,22 +843,19 @@ const bulkUploadTasks = async (req, res) => {
         // Find department by name if provided
         let department_id = null;
         if (taskData.department) {
-          const department =
-            await require("../models/userModel").Department.findByName(
-              taskData.department
-            );
+          const department = await findDepartmentByName(taskData.department);
           department_id = department ? department.id : null;
         }
 
-        // Parse and validate target date
-        let targetDate;
+        // Parse and validate due date
+        let dueDate;
         try {
-          targetDate = new Date(taskData.target_date);
-          if (isNaN(targetDate.getTime())) {
+          dueDate = new Date(taskData.due_date);
+          if (isNaN(dueDate.getTime())) {
             throw new Error('Invalid date format');
           }
         } catch (dateError) {
-          errors.push(`Row ${i + 2}: Invalid date format for target_date: "${taskData.target_date}"`);
+          errors.push(`Row ${i + 2}: Invalid date format for due_date: "${taskData.due_date}"`);
           continue;
         }
 
@@ -777,13 +864,13 @@ const bulkUploadTasks = async (req, res) => {
           title: taskData.title,
           description: taskData.description || "",
           status: taskData.status || "Pending",
-          target_date: targetDate,
-          created_by: created_by,
+          due_date: dueDate,
+          assigned_by: assigned_by,
           assigned_to: employee.id,
           department_id: department_id,
           kpi: taskData.kpi || "",
-          TaskType: taskData.task_type || "",
-          project: taskData.project || "",
+          priority: taskData.priority || taskData.TaskType || "",
+          project_id: null,
           file_attachment: null,
         };
 
@@ -795,22 +882,22 @@ const bulkUploadTasks = async (req, res) => {
           if (employee.email) {
             const mailDetails = {
               taskName: createdTask.title,
-              targetDate: createdTask.target_date
-                ? new Date(createdTask.target_date).toLocaleDateString()
+              targetDate: createdTask.due_date
+                ? new Date(createdTask.due_date).toLocaleDateString()
                 : "-",
-              assignedBy: `${decoded.FirstName} ${decoded.LastName}`,
+              assignedBy: `${decoded.FirstName || decoded.first_name || ''} ${decoded.LastName || decoded.last_name || ''}`.trim(),
               assignedDate: createdTask.created_at
                 ? new Date(createdTask.created_at).toLocaleDateString()
                 : new Date().toLocaleDateString(),
-              employeeName: `${employee.FirstName || ""} ${
-                employee.LastName || ""
+              employeeName: `${employee.first_name || employee.FirstName || ""} ${
+                employee.last_name || employee.LastName || ""
               }`.trim(),
               taskSummary: createdTask.description || "",
               priority: "Normal",
             };
             // Send email asynchronously without waiting
             sendTaskAssignmentEmail(employee.email, mailDetails, {
-              fromName: `${decoded.FirstName} ${decoded.LastName}`,
+              fromName: `${decoded.FirstName || decoded.first_name || ''} ${decoded.LastName || decoded.last_name || ''}`.trim(),
               fromEmail: decoded.email,
             }).catch(() => {}); // Ignore email errors
           }

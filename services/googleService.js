@@ -195,7 +195,7 @@ class GoogleService {
                       taskData.description || "No description provided"
                     }</p>
                     <p><strong>Type:</strong> ${
-                      taskData.TaskType || "Not specified"
+                      taskData.priority || taskData.TaskType || "Not specified"
                     }</p>
                     <p><strong>Project:</strong> ${
                       taskData.project || "Not specified"

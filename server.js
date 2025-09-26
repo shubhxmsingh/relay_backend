@@ -8,7 +8,7 @@ const server = app.listen(process.env.PORT, async () => {
     console.log("DB Conected Sucessfully");
 
     await sequelize.sync({ force: false, logging: false });
-    console.log("Your Server is listening on PORT : ");
+    console.log("Your Server is listening on PORT : ", process.env.PORT);
   } catch (err) {
     console.log(err);
     console.log("Error connecting server:::", err.message);

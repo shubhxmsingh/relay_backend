@@ -7,7 +7,7 @@ const listGroups = async (req, res) => {
     const myId = me.userId || me.id || me.sub;
 
     const groups = await Group.findAll({
-      include: [{ model: User, as: 'members', attributes: ['id','FirstName','LastName','email'] }],
+      include: [{ model: User, as: 'members', attributes: ['id','first_name','last_name','email'] }],
       order: [['id','DESC']]
     });
 
@@ -18,8 +18,7 @@ const listGroups = async (req, res) => {
         groupName: g.name,
         description: g.description,
         members: members.map(m => m.id),
-        memberLabels: members.map(m => `${m.FirstName || ''} ${m.LastName || ''}`.trim() + (m.email ? ` (${m.email})` : '')),
-        notificationPreferences: g.notification_preferences ? JSON.parse(g.notification_preferences) : { email: true, push: false, sms: false },
+        memberLabels: members.map(m => `${m.first_name || ''} ${m.last_name || ''}`.trim() + (m.email ? ` (${m.email})` : '')),
         created_at: g.created_at,
         updated_at: g.updated_at,
         created_by: g.created_by
@@ -35,7 +34,7 @@ const listGroups = async (req, res) => {
 
 const createGroup = async (req, res) => {
   try {
-    const { groupName, description, members, notificationPreferences } = req.body;
+    const { groupName, description, members } = req.body;
     if (!groupName || !Array.isArray(members) || members.length === 0) {
       return res.status(400).json({ message: 'Invalid payload' });
     }
@@ -46,7 +45,6 @@ const createGroup = async (req, res) => {
       name: groupName,
       description: description || null,
       created_by,
-      notification_preferences: notificationPreferences ? JSON.stringify(notificationPreferences) : null,
     });
 
     const memberIds = members.map(String);
@@ -63,14 +61,13 @@ const createGroup = async (req, res) => {
 const updateGroup = async (req, res) => {
   try {
     const id = req.params.id;
-    const { groupName, description, members, notificationPreferences } = req.body;
+    const { groupName, description, members } = req.body;
     const group = await Group.findByPk(id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
 
     await group.update({
       name: groupName !== undefined ? groupName : group.name,
       description: description !== undefined ? description : group.description,
-      notification_preferences: notificationPreferences ? JSON.stringify(notificationPreferences) : group.notification_preferences,
     });
 
     if (Array.isArray(members)) {

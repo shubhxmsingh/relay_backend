@@ -3,7 +3,11 @@
 const bcrypt = require("bcryptjs");
 const { signToken } = require("../utils/jwt");
 const { sendOTPEmail } = require("../utils/email");
-const { User, Department, PasswordResetToken } = require("../sequelize-models");
+const {
+  User: SUser,
+  Department: SDepartment,
+  PasswordResetToken: SPasswordResetToken,
+} = require("../sequelize-models");
 const { Op, fn, col, where } = require("sequelize");
 const { getAuthUrl, getTokensFromCode } = require("../config/google");
 const GoogleService = require("../services/googleService");
@@ -17,6 +21,25 @@ const ALLOWED_DOMAINS = new Set([
   "vmart.co.in",
   "vmartretail.com",
 ]);
+
+const buildCookieOptions = (overrides = {}) => {
+  const secure = process.env.NODE_ENV === "production";
+  const rawCookieDomain = process.env.COOKIE_DOMAIN;
+  const domain =
+    rawCookieDomain && rawCookieDomain.includes(".")
+      ? rawCookieDomain
+      : undefined;
+
+  const base = {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? "Strict" : "Lax",
+    path: "/",
+    domain,
+  };
+
+  return { ...base, ...overrides };
+};
 
 const getEmailDomain = (email) => {
   try {
@@ -32,7 +55,7 @@ const getEmailDomain = (email) => {
 
 const getEmployeeList = async (req, res) => {
   try {
-    const list = await User.findAll({
+    const list = await SUser.findAll({
       attributes: ["id", "first_name", "last_name", "email", "department_id"],
     });
     const mapped = list.map((u) => ({
@@ -50,7 +73,7 @@ const getEmployeeList = async (req, res) => {
 
 const getDepartments = async (req, res) => {
   try {
-    const departments = await Department.findAll({
+    const departments = await SDepartment.findAll({
       attributes: ["id", "name"],
     });
     res.json(departments);
@@ -61,7 +84,7 @@ const getDepartments = async (req, res) => {
 
 const getDepartmentById = async (req, res) => {
   try {
-    const department = await Department.findByPk(req.params.id, {
+    const department = await SDepartment.findByPk(req.params.id, {
       attributes: ["id", "name"],
     });
     if (!department) return res.status(404).json({ message: "Not found" });
@@ -87,7 +110,7 @@ const registerUser = async (req, res) => {
     }
 
     // Unique email check
-    const existing = await User.findOne({
+    const existing = await SUser.findOne({
       where: { email },
       attributes: ["id"],
     });
@@ -98,7 +121,7 @@ const registerUser = async (req, res) => {
     const password_hash = await bcrypt.hash(password, 10);
     const empSuffix = String(Date.now()).slice(-7); // 7 digits -> EMP + 7 = 10 chars
     const employee_code = `EMP${empSuffix}`;
-    await User.create({
+    await SUser.create({
       employee_code,
       first_name: FirstName,
       last_name: LastName,
@@ -121,7 +144,7 @@ const registerUser = async (req, res) => {
 const createUser = async (req, res) => {
   const { EmpCode } = req.body;
   try {
-    const existingUser = await User.findOne({
+    const existingUser = await SUser.findOne({
       where: { employee_code: EmpCode },
       attributes: ["id"],
     });
@@ -138,7 +161,7 @@ const createUser = async (req, res) => {
       ContactNo,
     } = req.body;
     const password_hash = await bcrypt.hash(password, 10);
-    await User.create({
+    await SUser.create({
       employee_code: EmpCode,
       password_hash,
       email,
@@ -169,7 +192,8 @@ const loginUser = async (req, res) => {
       return res.status(403).json({ message: "Email domain is not allowed" });
     }
 
-    const user = await User.findOne({
+    // Find user and include all required attributes
+    const user = await SUser.findOne({
       where: { email },
       attributes: [
         "id",
@@ -196,64 +220,66 @@ const loginUser = async (req, res) => {
     // Set token expiration based on remember me preference
     const tokenExpiry = remember ? "30d" : "1h"; // 30 days if remember me, 1 hour if not
 
-    const token = signToken(
-      {
-        userId: user.id,
-        EmpCode: user.employee_code,
-        email: user.email,
-        FirstName: user.first_name,
-        LastName: user.last_name,
-        Location: user.location,
-        department_id: user.department_id,
-        ContactNo: user.contact_no,
-      },
-      { expiresIn: tokenExpiry }
-    );
+    // Sign JWT with consistent user object structure
+    const userPayload = {
+      userId: user.id,
+      email: user.email,
+      FirstName: user.first_name,
+      LastName: user.last_name,
+      EmpCode: user.employee_code,
+      department_id: user.department_id,
+      ContactNo: user.contact_no,
+      Location: user.location,
+    };
+
+    const token = signToken({ user: userPayload }, { expiresIn: tokenExpiry });
 
     // Set cookie expiration based on remember me preference
     const cookieMaxAge = remember ? 30 * 24 * 60 * 60 * 1000 : 60 * 60 * 1000; // 30 days or 1 hour
 
-    res.cookie("token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
-      maxAge: cookieMaxAge,
+    // Set cookie with appropriate options for environment
+    res.cookie("token", token, buildCookieOptions({ maxAge: cookieMaxAge }));
+
+    // Send success response immediately
+    res.json({
+      success: true,
+      user: {
+        userId: user.id,
+        email: user.email,
+        FirstName: user.first_name,
+        LastName: user.last_name,
+        EmpCode: user.employee_code,
+        department_id: user.department_id,
+        ContactNo: user.contact_no,
+        Location: user.location,
+      },
     });
 
-    // Trigger auto-sync to Google services in the background
-    try {
-      const GoogleService = require("../services/googleService");
-      // Run sync asynchronously without waiting for response
-      GoogleService.syncAllUserTasks(user.id)
-        .then((result) => {
-          console.dir(result,{depth:null})
-                    console.dir(user,{depth:null})
-
-          if (result.success && result.syncedCount > 0) {
-            console.log(
-              `Auto-sync completed for user ${user.id}: ${result.syncedCount} tasks synced`
+    // Trigger auto-sync to Google services in the background AFTER response
+    setImmediate(() => {
+      try {
+        const GoogleService = require("../services/googleService");
+        GoogleService.syncAllUserTasks(user.id)
+          .then((result) => {
+            console.log(`Auto-sync status for user ${user.id}:`, result);
+          })
+          .catch((error) => {
+            console.warn(
+              `Auto-sync failed for user ${user.id}:`,
+              error.message
             );
-          }
-        })
-        .catch((error) => {
-          console.warn(`Auto-sync failed for user ${user.id}:`, error.message);
-        });
-    } catch (syncError) {
-      console.warn("Failed to initiate auto-sync:", syncError.message);
-    }
-
-    res.json({ success: true });
+          });
+      } catch (syncError) {
+        console.warn("Failed to initiate auto-sync:", syncError.message);
+      }
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
 const logoutUser = (req, res) => {
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
-  });
+  res.clearCookie("token", buildCookieOptions());
   res.json({ success: true });
 };
 
@@ -267,6 +293,19 @@ const me = (req, res) => {
     res.json({ user: req.user });
   } catch (err) {
     res.status(401).json({ message: "Invalid token" });
+  }
+};
+
+// Logout user
+const logout = async (req, res) => {
+  try {
+    // Clear the HTTP-only cookie
+    res.clearCookie("token", buildCookieOptions());
+
+    res.json({ message: "Logged out successfully" });
+  } catch (error) {
+    console.error("Error in logout:", error);
+    res.status(500).json({ message: "Internal server error" });
   }
 };
 
@@ -284,7 +323,7 @@ const changePassword = async (req, res) => {
   }
 
   try {
-    const user = await User.findByPk(userId);
+    const user = await SUser.findByPk(userId);
     if (!user) {
       return res.json({ success: false, message: "User not found." });
     }
@@ -297,7 +336,7 @@ const changePassword = async (req, res) => {
       });
     }
 
-    await User.update(
+    await SUser.update(
       { password_hash: await bcrypt.hash(newPassword, 10) },
       { where: { id: userId } }
     );
@@ -310,7 +349,7 @@ const changePassword = async (req, res) => {
 const requestPasswordReset = async (req, res) => {
   const { email } = req.body;
   try {
-    const user = await User.findOne({
+    const user = await SUser.findOne({
       where: { email },
       attributes: ["id", "email"],
     });
@@ -319,7 +358,7 @@ const requestPasswordReset = async (req, res) => {
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    await PasswordResetToken.create({
+    await SPasswordResetToken.create({
       user_id: user.id,
       token: otp,
       expires_at: new Date(Date.now() + 10 * 60 * 1000),
@@ -328,7 +367,7 @@ const requestPasswordReset = async (req, res) => {
 
     res.json({ message: "OTP sent to your email" });
   } catch (err) {
-    res.status(500)``.json({ message: "Server error" });
+    res.status(500).json({ message: "Server error" });
   }
 };
 
@@ -338,16 +377,16 @@ const verifyPasswordReset = async (req, res) => {
   otp = otp.toString().trim();
 
   try {
-    const token = await PasswordResetToken.findValidToken(email, otp);
+    const token = await SPasswordResetToken.findValidToken(email, otp);
     if (!token) {
       return res.status(400).json({ message: "Invalid or expired OTP" });
     }
 
-    await User.update(
+    await SUser.update(
       { password_hash: await bcrypt.hash(newPassword, 10) },
       { where: { id: token.user_id } }
     );
-    await PasswordResetToken.destroy({ where: { id: token.id } });
+    await SPasswordResetToken.destroy({ where: { id: token.id } });
 
     res.json({ message: "Password reset successful" });
   } catch (err) {
@@ -359,7 +398,7 @@ const verifyPasswordReset = async (req, res) => {
 const googleAuth = async (req, res) => {
   try {
     const authUrl = getAuthUrl();
-    res.json({ authUrl });
+    res.redirect(authUrl);
   } catch (err) {
     res.status(500).json({ message: "Error generating auth URL" });
   }
@@ -401,7 +440,7 @@ const googleCallback = async (req, res) => {
     }
 
     // Check if user exists in our database
-    let user = await User.findOne({
+    let user = await SUser.findOne({
       where: { email: userInfo.data.email },
       attributes: [
         "id",
@@ -421,13 +460,14 @@ const googleCallback = async (req, res) => {
       const lastName = lastNameParts.join(" ") || "";
       const employee_code = `EMP${String(Date.now()).slice(-7)}`;
 
-      user = await User.create({
+      user = await SUser.create({
         employee_code,
         first_name: firstName,
         last_name: lastName,
         email: userInfo.data.email,
         password_hash: await bcrypt.hash("google_oauth_user", 10),
         department_id: null,
+        google_id: userInfo.data.id,
       });
     }
 
@@ -436,8 +476,9 @@ const googleCallback = async (req, res) => {
       ? new Date(Date.now() + tokens.expires_in * 1000)
       : new Date(Date.now() + 3600 * 1000); // Default 1 hour if expires_in not provided
 
-    await User.update(
+    await SUser.update(
       {
+        google_id: userInfo.data.id,
         google_access_token: tokens.access_token,
         google_refresh_token: tokens.refresh_token,
         google_token_expires_at: expiresAt,
@@ -515,7 +556,7 @@ const disconnectGoogle = async (req, res) => {
     }
 
     // Clear Google tokens
-    await User.update(
+    await SUser.update(
       {
         google_access_token: null,
         google_refresh_token: null,
@@ -532,7 +573,7 @@ const disconnectGoogle = async (req, res) => {
 const getGoogleConnectionStatus = async (req, res) => {
   try {
     const { userId } = req.params;
-    const u = await User.findOne({
+    const u = await SUser.findOne({
       where: {
         id: userId,
         google_access_token: { [Op.ne]: null },
@@ -558,6 +599,7 @@ module.exports = {
   loginUser,
   logoutUser,
   me,
+  logout,
   changePassword,
   requestPasswordReset,
   verifyPasswordReset,

@@ -1,9 +1,12 @@
-const Profile = require('../models/profileModel');
+const { User: SUser } = require('../sequelize-models');
 
 const getProfileDetails = async (req, res) => {
     const { EmpCode } = req.params;
     try {
-        const profile = await Profile.findByUserId(EmpCode);
+        const profile = await SUser.findOne({ 
+            where: { employee_code: EmpCode },
+            attributes: { exclude: ['password_hash'] }
+        });
         if (!profile) {
             return res.status(404).json({ message: 'Profile not found' });
         }
@@ -16,7 +19,10 @@ const getProfileDetails = async (req, res) => {
 const saveProfileDetails = async (req, res) => {
     try {
         const { EmpCode, ...fields } = req.body;
-        const updatedProfile = await Profile.save(EmpCode, fields);
+        const updatedProfile = await SUser.update(fields, {
+            where: { employee_code: EmpCode },
+            returning: true
+        });
         res.json({ success: true, message: 'Profile details saved.', profile: updatedProfile });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });

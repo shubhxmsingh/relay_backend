@@ -14,9 +14,11 @@ module.exports = (req, res, next) => {
 
   try {
     const decoded = verifyToken(token);
-    req.user = decoded;
+    // Ensure consistent user object structure
+    req.user = decoded.user || decoded;
     next();
   } catch (err) {
+    console.error("Auth middleware error:", err.message);
     return res.status(401).json({ message: "Invalid token" });
   }
 };

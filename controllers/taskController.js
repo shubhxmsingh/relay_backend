@@ -847,6 +847,13 @@ const bulkUploadTasks = async (req, res) => {
           department_id = department ? department.id : null;
         }
 
+        // Find project by name if provided
+        let project_id = null;
+        if (taskData.project) {
+          const project = await SProject.findOne({ where: { name: taskData.project } });
+          project_id = project ? project.id : null;
+        }
+
         // Parse and validate due date
         let dueDate;
         try {
@@ -870,7 +877,7 @@ const bulkUploadTasks = async (req, res) => {
           department_id: department_id,
           kpi: taskData.kpi || "",
           priority: taskData.priority || taskData.TaskType || "",
-          project_id: null,
+          project_id: project_id,
           file_attachment: null,
         };
 

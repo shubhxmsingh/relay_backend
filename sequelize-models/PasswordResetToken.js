@@ -27,7 +27,26 @@ const PasswordResetToken = sequelize.define('PasswordResetToken', {
     underscored: true,
   });
 
-module.exports =PasswordResetToken;
+// Static method to find valid token
+PasswordResetToken.findValidToken = async function(email, otp) {
+  const { User } = require('./index');
+  const { Op } = require('sequelize');
+  
+  const user = await User.findOne({ where: { email } });
+  if (!user) return null;
+  
+  const token = await this.findOne({
+    where: {
+      user_id: user.id,
+      token: otp,
+      expires_at: { [Op.gt]: new Date() }
+    }
+  });
+  
+  return token;
+};
+
+module.exports = PasswordResetToken;
 
 
 

@@ -12,6 +12,10 @@ const sequelize = require("../config/sequelize")
       type: DataTypes.STRING(255),
       allowNull: false,
     },
+    type: {
+      type: DataTypes.STRING(100),
+      allowNull: false,
+    },
     description: {
       type: DataTypes.TEXT,
       allowNull: true,

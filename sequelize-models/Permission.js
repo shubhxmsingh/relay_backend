@@ -39,3 +39,4 @@ const Permission = sequelize.define(
 module.exports = Permission;
 
 
+

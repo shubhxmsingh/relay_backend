@@ -18,7 +18,7 @@ router.post('/register', authController.registerUser);
 // --- Login Route ---
 router.post('/login', authController.loginUser);
 // --- Logout Route --- (protected)
-router.post('/logout', auth, authController.logoutUser);
+router.post('/logout', auth, authController.logout);
 // --- Me Route --- (protected)
 router.get('/me', auth, authController.me);
 

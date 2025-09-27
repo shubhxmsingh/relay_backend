@@ -14,6 +14,16 @@ const sequelize = new Sequelize(
       options: {
         encrypt: true,
         trustServerCertificate: true,
+        enableArithAbort: true,
+        requestTimeout: 30000,
+        connectionTimeout: 30000,
+        // Force IPv4 to avoid IPv6 resolution issues
+        useUTC: false,
+        instanceName: undefined,
+        // Additional options to handle network issues
+        enableAnsiNull: true,
+        enableAnsiWarnings: true,
+        enableAnsiPadding: true
       }
     },
     pool: { max: 10, min: 0, acquire: 30000, idle: 10000 }

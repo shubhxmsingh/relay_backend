@@ -17,10 +17,6 @@ const Group = sequelize.define('Group', {
       type: DataTypes.TEXT,
       allowNull: true,
     },
-    notification_preferences: {
-      type: DataTypes.TEXT,
-      allowNull: true,
-    },
     created_by: {
       type: DataTypes.UUID,
       allowNull: false,

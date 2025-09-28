@@ -1,4 +1,3 @@
-require("dotenv").config();
 // Sequelize ORM setup for MSSQL (primary moving forward)
 const { Sequelize } = require("sequelize");
 const sequelize = new Sequelize(

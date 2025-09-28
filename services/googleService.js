@@ -1,5 +1,5 @@
 const { createGoogleAPIs, refreshAccessToken } = require("../config/google");
-const { User: SUser, Task: STask } = require("../sequelize-models");
+const { User: SUser, Task: STask } = require("../models");
 
 // Encapsulates Google APIs interactions for Tasks, Calendar, and Gmail
 class GoogleService {

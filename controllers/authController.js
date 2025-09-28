@@ -7,7 +7,7 @@ const {
   User: SUser,
   Department: SDepartment,
   PasswordResetToken: SPasswordResetToken,
-} = require("../sequelize-models");
+} = require("../models");
 const { Op, fn, col, where } = require("sequelize");
 const { getAuthUrl, getTokensFromCode } = require("../config/google");
 const GoogleService = require("../services/googleService");

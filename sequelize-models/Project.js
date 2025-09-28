@@ -1,7 +1,9 @@
-const { DataTypes, Sequelize } = require('sequelize');
-const sequelize = require("../config/sequelize")
+const { DataTypes, Sequelize } = require("sequelize");
+const sequelize = require("../config/sequelize");
 
- const Project = sequelize.define('Project', {
+const Project = sequelize.define(
+  "Project",
+  {
     id: {
       type: DataTypes.UUID,
       primaryKey: true,
@@ -12,10 +14,6 @@ const sequelize = require("../config/sequelize")
       type: DataTypes.STRING(255),
       allowNull: false,
     },
-    type: {
-      type: DataTypes.STRING(100),
-      allowNull: false,
-    },
     description: {
       type: DataTypes.TEXT,
       allowNull: true,
@@ -23,31 +21,31 @@ const sequelize = require("../config/sequelize")
     department_id: {
       type: DataTypes.UUID,
       allowNull: true,
-      references: { model: 'departments', key: 'id' },
+      references: { model: "departments", key: "id" },
     },
     created_by: {
       type: DataTypes.UUID,
       allowNull: false,
-      references: { model: 'users', key: 'id' },
+      references: { model: "users", key: "id" },
     },
     created_at: {
       type: DataTypes.DATE,
       allowNull: false,
-      defaultValue: Sequelize.literal('getutcdate()'),
+      defaultValue: Sequelize.literal("getutcdate()"),
     },
     updated_at: {
       type: DataTypes.DATE,
       allowNull: false,
-      defaultValue: Sequelize.literal('getutcdate()'),
+      defaultValue: Sequelize.literal("getutcdate()"),
     },
-  }, {
-    tableName: 'projects',
+  },
+  {
+    tableName: "projects",
     timestamps: true,
-    createdAt: 'created_at',
-    updatedAt: 'updated_at',
+    createdAt: "created_at",
+    updatedAt: "updated_at",
     underscored: true,
-  });
+  }
+);
 
 module.exports = Project;
-
-

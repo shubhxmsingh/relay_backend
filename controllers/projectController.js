@@ -1,20 +1,23 @@
-const { Project, Department, User } = require('../sequelize-models');
+const { Project, Department, User, Notification } = require("../models");
 
 // Get all projects created by the current user
 const getProjects = async (req, res) => {
   try {
     const userId = req.user?.userId;
-    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
+    if (!userId)
+      return res.status(401).json({ error: "User not authenticated" });
 
     const projects = await Project.findAll({
       where: { created_by: userId },
-      include: [{ model: Department, as: 'department', attributes: ['id','name'] }],
-      order: [['created_at','DESC']]
+      include: [
+        { model: Department, as: "department", attributes: ["id", "name"] },
+      ],
+      order: [["created_at", "DESC"]],
     });
     res.json(projects);
   } catch (error) {
-    console.error('Error fetching projects:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error("Error fetching projects:", error);
+    res.status(500).json({ error: "Internal server error" });
   }
 };
 
@@ -23,42 +26,70 @@ const getProjectById = async (req, res) => {
   try {
     const projectId = req.params.projectId;
     const userId = req.user?.userId;
-    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
+    if (!userId)
+      return res.status(401).json({ error: "User not authenticated" });
 
     const project = await Project.findOne({
       where: { id: projectId, created_by: userId },
-      include: [{ model: Department, as: 'department', attributes: ['id','name'] }]
+      include: [
+        { model: Department, as: "department", attributes: ["id", "name"] },
+      ],
     });
 
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    if (!project) return res.status(404).json({ error: "Project not found" });
     res.json(project);
   } catch (error) {
-    console.error('Error fetching project:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error("Error fetching project:", error);
+    res.status(500).json({ error: "Internal server error" });
   }
 };
 
 // Create a new project
 const createProject = async (req, res) => {
   try {
-    const { name, type, department_id, description } = req.body;
+    const { name, department_id, description } = req.body;
     const userId = req.user?.userId;
-    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
-    if (!name || !type) return res.status(400).json({ error: 'Project name and type are required' });
+    if (!userId)
+      return res.status(401).json({ error: "User not authenticated" });
+    if (!name)
+      return res.status(400).json({ error: "Project name is required" });
 
     const project = await Project.create({
       name: String(name).trim(),
-      type: String(type).trim(),
       department_id: department_id || null,
       description: description ? String(description).trim() : null,
       created_by: userId,
     });
 
-    const createdProject = await Project.findByPk(project.id, { include: [{ model: Department, as: 'department', attributes: ['id','name'] }] });
-    res.status(201).json({ message: 'Project created successfully', project: createdProject });
+    const createdProject = await Project.findByPk(project.id, {
+      include: [
+        { model: Department, as: "department", attributes: ["id", "name"] },
+      ],
+    });
+    // Notify creator
+    try {
+      await Notification.create({
+        user_id: userId,
+        type: "project_created",
+        title: "New project created",
+        message: `Project "${project.name}" has been created.`,
+        metadata: JSON.stringify({
+          projectId: project.id,
+          projectName: project.name,
+        }),
+      });
+    } catch (e) {
+      console.warn("Notification (project_created) failed:", e.message);
+    }
+    res
+      .status(201)
+      .json({
+        message: "Project created successfully",
+        project: createdProject,
+      });
   } catch (error) {
-    console.error('Error creating project:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error("Error creating project:", error);
+    res.status(500).json({ error: "Internal server error" });
   }
 };
 
@@ -66,26 +97,54 @@ const createProject = async (req, res) => {
 const updateProject = async (req, res) => {
   try {
     const projectId = req.params.projectId;
-    const { name, type, department_id, description } = req.body;
+    const { name, department_id, description } = req.body;
     const userId = req.user?.userId;
-    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
-    if (!name || !type) return res.status(400).json({ error: 'Project name and type are required' });
+    if (!userId)
+      return res.status(401).json({ error: "User not authenticated" });
+    if (!name)
+      return res.status(400).json({ error: "Project name is required" });
 
-    const project = await Project.findOne({ where: { id: projectId, created_by: userId } });
-    if (!project) return res.status(403).json({ error: 'Not authorized to update this project' });
+    const project = await Project.findOne({
+      where: { id: projectId, created_by: userId },
+    });
+    if (!project)
+      return res
+        .status(403)
+        .json({ error: "Not authorized to update this project" });
 
     await project.update({
       name: String(name).trim(),
-      type: String(type).trim(),
       department_id: department_id || null,
       description: description ? String(description).trim() : null,
     });
 
-    const updatedProject = await Project.findByPk(projectId, { include: [{ model: Department, as: 'department', attributes: ['id','name'] }] });
-    res.json({ message: 'Project updated successfully', project: updatedProject });
+    const updatedProject = await Project.findByPk(projectId, {
+      include: [
+        { model: Department, as: "department", attributes: ["id", "name"] },
+      ],
+    });
+    // Notify updater
+    try {
+      await Notification.create({
+        user_id: userId,
+        type: "project_updated",
+        title: "Project updated",
+        message: `Project "${updatedProject.name}" has been updated.`,
+        metadata: JSON.stringify({
+          projectId: projectId,
+          projectName: updatedProject.name,
+        }),
+      });
+    } catch (e) {
+      console.warn("Notification (project_updated) failed:", e.message);
+    }
+    res.json({
+      message: "Project updated successfully",
+      project: updatedProject,
+    });
   } catch (error) {
-    console.error('Error updating project:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error("Error updating project:", error);
+    res.status(500).json({ error: "Internal server error" });
   }
 };
 
@@ -94,14 +153,38 @@ const deleteProject = async (req, res) => {
   try {
     const projectId = req.params.projectId;
     const userId = req.user?.userId;
-    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
+    if (!userId)
+      return res.status(401).json({ error: "User not authenticated" });
 
-    const deleted = await Project.destroy({ where: { id: projectId, created_by: userId } });
-    if (!deleted) return res.status(403).json({ error: 'Not authorized to delete this project' });
-    res.json({ message: 'Project deleted successfully' });
+    // Fetch project name before deletion
+    const proj = await Project.findByPk(projectId);
+    const projName = proj?.name;
+    const deleted = await Project.destroy({
+      where: { id: projectId, created_by: userId },
+    });
+    if (!deleted)
+      return res
+        .status(403)
+        .json({ error: "Not authorized to delete this project" });
+    // Notify deleter
+    try {
+      await Notification.create({
+        user_id: userId,
+        type: "project_deleted",
+        title: "Project deleted",
+        message: `Project "${projName}" has been deleted.`,
+        metadata: JSON.stringify({
+          projectId: projectId,
+          projectName: projName,
+        }),
+      });
+    } catch (e) {
+      console.warn("Notification (project_deleted) failed:", e.message);
+    }
+    res.json({ message: "Project deleted successfully" });
   } catch (error) {
-    console.error('Error deleting project:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error("Error deleting project:", error);
+    res.status(500).json({ error: "Internal server error" });
   }
 };
 
@@ -110,5 +193,5 @@ module.exports = {
   getProjectById,
   createProject,
   updateProject,
-  deleteProject
+  deleteProject,
 };

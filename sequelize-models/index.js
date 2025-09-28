@@ -18,7 +18,10 @@ const TaskCollaborator = require("./TaskCollaborator");
 User.belongsTo(Department, { foreignKey: "department_id", as: "department" });
 User.belongsTo(User, { foreignKey: "l1_manager_id", as: "l1_manager" });
 User.belongsTo(User, { foreignKey: "l2_manager_id", as: "l2_manager" });
-User.belongsTo(Designation, { foreignKey: "designation_id", as: "designation" });
+User.belongsTo(Designation, {
+  foreignKey: "designation_id",
+  as: "designation",
+});
 Task.belongsTo(User, { foreignKey: "assigned_by", as: "givenBy" });
 Task.belongsTo(User, { foreignKey: "assigned_to", as: "assignee" });
 Task.belongsTo(Project, { foreignKey: "project_id", as: "project" });
@@ -26,6 +29,8 @@ Project.belongsTo(User, { foreignKey: "created_by", as: "creator" });
 // Task actions
 TaskAction.belongsTo(Task, { foreignKey: "task_id", as: "task" });
 TaskAction.belongsTo(User, { foreignKey: "user_id", as: "user" });
+// Add reverse association for Task actions
+Task.hasMany(TaskAction, { foreignKey: "task_id", as: "actions" });
 
 // Task collaborators
 TaskCollaborator.belongsTo(Task, { foreignKey: "task_id", as: "task" });

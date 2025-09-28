@@ -1,7 +1,7 @@
 const app = require("./app");
 const sequelize = require("./config/sequelize");
 
-const server = app.listen(process.env.PORT, '0.0.0.0', async () => {
+const server = app.listen(process.env.PORT, "0.0.0.0", async () => {
   try {
     // sequilize function() sync(), db (create)
     await sequelize.authenticate();

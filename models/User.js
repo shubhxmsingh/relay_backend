@@ -1,5 +1,5 @@
 const { DataTypes, Sequelize } = require("sequelize");
-const sequelize = require("../config/sequelize")
+const sequelize = require("../config/sequelize");
 
 const User = sequelize.define(
   "User",
@@ -82,6 +82,17 @@ const User = sequelize.define(
       type: DataTypes.DATE,
       allowNull: true,
     },
+    // Hierarchical management
+    l1_manager_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      references: { model: "users", key: "id" },
+    },
+    l2_manager_id: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      references: { model: "users", key: "id" },
+    },
     created_at: {
       type: DataTypes.DATE, // datetime2
       allowNull: false,
@@ -107,39 +118,56 @@ const User = sequelize.define(
 );
 
 // Static methods for Google integration
-User.getGoogleTokens = async function(userId) {
+User.getGoogleTokens = async function (userId) {
   const user = await this.findByPk(userId, {
-    attributes: ['google_access_token', 'google_refresh_token', 'google_token_expires_at']
+    attributes: [
+      "google_access_token",
+      "google_refresh_token",
+      "google_token_expires_at",
+    ],
   });
-  return user ? {
-    google_access_token: user.google_access_token,
-    google_refresh_token: user.google_refresh_token,
-    google_token_expires_at: user.google_token_expires_at
-  } : null;
+  return user
+    ? {
+        google_access_token: user.google_access_token,
+        google_refresh_token: user.google_refresh_token,
+        google_token_expires_at: user.google_token_expires_at,
+      }
+    : null;
 };
 
-User.updateGoogleTokens = async function(userId, accessToken, refreshToken, expiresAt) {
-  await this.update({
-    google_access_token: accessToken,
-    google_refresh_token: refreshToken,
-    google_token_expires_at: expiresAt
-  }, { where: { id: userId } });
+User.updateGoogleTokens = async function (
+  userId,
+  accessToken,
+  refreshToken,
+  expiresAt
+) {
+  await this.update(
+    {
+      google_access_token: accessToken,
+      google_refresh_token: refreshToken,
+      google_token_expires_at: expiresAt,
+    },
+    { where: { id: userId } }
+  );
 };
 
-User.hasValidGoogleToken = async function(userId) {
+User.hasValidGoogleToken = async function (userId) {
   const user = await this.findByPk(userId, {
-    attributes: ['google_access_token', 'google_token_expires_at']
+    attributes: ["google_access_token", "google_token_expires_at"],
   });
-  
+
   if (!user || !user.google_access_token) {
     return false;
   }
-  
+
   // Check if token is expired
-  if (user.google_token_expires_at && new Date() > new Date(user.google_token_expires_at)) {
+  if (
+    user.google_token_expires_at &&
+    new Date() > new Date(user.google_token_expires_at)
+  ) {
     return false;
   }
-  
+
   return true;
 };
 

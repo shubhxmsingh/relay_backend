@@ -56,6 +56,7 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir);
 }
 
-app.use("/api/", routes);
+// Mount API routes
+app.use("/api", routes);
 
 module.exports = app;

@@ -8,11 +8,15 @@ const {
   Project: SProject,
   ProjectMember,
   TaskAction: STaskAction,
+  Role: SRole,
+  Permission: SPermission,
 } = require("../models");
 const { decodeToken } = require("../utils/jwt");
 const GoogleService = require("../services/googleService");
 const { sendOTPEmail, sendTaskAssignmentEmail } = require("../utils/email");
 const XLSX = require("xlsx");
+const { Op } = require("sequelize");
+const { aggregateScopes } = require("../utils/roleScope");
 
 // Helper: Notifications wrapper using Sequelize Notification
 const Notifications = {
@@ -445,6 +449,158 @@ const displayMyTask = async (req, res) => {
   }
 };
 
+// Display tasks of all subordinates (l1 and l2 reports),
+// including department/project scoped access based on role permissions
+const displaySubordinateTasks = async (req, res) => {
+  try {
+    const userId = req.user?.userId;
+    if (!userId) return res.status(401).json({ error: "Unauthorized" });
+
+    // Gather subordinates up to 2 levels deep (direct and indirect reports)
+    let levelIds = [userId];
+    const subIds = new Set();
+    const level1Ids = new Set();
+    const level2Ids = new Set();
+    for (let i = 0; i < 2; i++) {
+      // Find users whose l1 or l2 manager is in current levelIds
+      const next = await SUser.findAll({
+        where: {
+          [Op.or]: [{ l1_manager_id: levelIds }, { l2_manager_id: levelIds }],
+        },
+        attributes: ["id"],
+      });
+      const nextIds = next.map((u) => u.id).filter((id) => id && id !== userId);
+      // Track hierarchy levels
+      if (i === 0) nextIds.forEach((id) => level1Ids.add(id));
+      if (i === 1) nextIds.forEach((id) => level2Ids.add(id));
+      nextIds.forEach((id) => subIds.add(id));
+      levelIds = nextIds;
+      if (levelIds.length === 0) break;
+    }
+    const userScopeIds = Array.from(subIds);
+
+    const userRoles = await SRole.findAll({
+      where: { assigned_user_id: userId },
+      include: [{ model: SPermission, as: "permission", attributes: ["name"] }],
+    });
+
+    const scopeMatrix = aggregateScopes(userRoles);
+    const viewDeptIds = Array.from(scopeMatrix.department.view);
+    const viewProjIds = Array.from(scopeMatrix.project.view);
+    const viewDeptSet = new Set(viewDeptIds);
+    const viewProjSet = new Set(viewProjIds);
+    const editDeptIds = new Set(scopeMatrix.department.edit);
+    const editProjIds = new Set(scopeMatrix.project.edit);
+    const deleteDeptIds = new Set(scopeMatrix.department.delete);
+    const deleteProjIds = new Set(scopeMatrix.project.delete);
+
+    const orConditions = [];
+    if (!scopeMatrix.global.view) {
+      if (userScopeIds.length) {
+        orConditions.push({ assigned_to: userScopeIds });
+      }
+      if (viewProjIds.length) {
+        orConditions.push({ project_id: viewProjIds });
+      }
+      if (viewDeptIds.length) {
+        orConditions.push({ "$assignee.department_id$": viewDeptIds });
+        orConditions.push({ "$project.department_id$": viewDeptIds });
+      }
+    }
+
+    let whereCond;
+    if (scopeMatrix.global.view) {
+      whereCond = {};
+    } else if (orConditions.length) {
+      whereCond = { [Op.or]: orConditions };
+    } else if (userScopeIds.length) {
+      whereCond = { assigned_to: userScopeIds };
+    } else {
+      whereCond = { id: null };
+    }
+
+    const tasks = await STask.findAll({
+      where: whereCond,
+      include: [
+        {
+          model: SUser,
+          as: "assignee",
+          attributes: [
+            "id",
+            "first_name",
+            "last_name",
+            "email",
+            "department_id",
+          ],
+        },
+        {
+          model: SUser,
+          as: "givenBy",
+          attributes: ["first_name", "last_name"],
+        },
+        {
+          model: SProject,
+          as: "project",
+          attributes: ["id", "name", "department_id"],
+        },
+      ],
+      order: [["created_at", "DESC"]],
+    });
+
+    const result = tasks.map((t) => {
+      const json = t.toJSON();
+      const assigneeDepartmentId = json.assignee?.department_id || null;
+      const projectDepartmentId = json.project?.department_id || null;
+      const taskDepartmentId = projectDepartmentId || assigneeDepartmentId;
+      const taskProjectId = json.project?.id || json.project_id || null;
+
+      const normalizedDeptId = taskDepartmentId
+        ? String(taskDepartmentId)
+        : null;
+      const normalizedProjectId = taskProjectId ? String(taskProjectId) : null;
+
+      const canEdit =
+        scopeMatrix.global.edit ||
+        (normalizedDeptId && editDeptIds.has(normalizedDeptId)) ||
+        (normalizedProjectId && editProjIds.has(normalizedProjectId));
+
+      const canDelete =
+        scopeMatrix.global.delete ||
+        (normalizedDeptId && deleteDeptIds.has(normalizedDeptId)) ||
+        (normalizedProjectId && deleteProjIds.has(normalizedProjectId));
+
+      return {
+        ...json,
+        canEdit,
+        canDelete,
+        FirstName: json.assignee?.first_name,
+        LastName: json.assignee?.last_name,
+        email: json.assignee?.email,
+        GivenByFirstName: json.givenBy?.first_name,
+        GivenByLastName: json.givenBy?.last_name,
+        project_name: json.project?.name,
+        hierarchyLevel: level1Ids.has(json.assigned_to)
+          ? 1
+          : level2Ids.has(json.assigned_to)
+          ? 2
+          : null,
+        scopeMeta: {
+          viaDepartment: normalizedDeptId
+            ? viewDeptSet.has(normalizedDeptId)
+            : false,
+          viaProject: normalizedProjectId
+            ? viewProjSet.has(normalizedProjectId)
+            : false,
+        },
+      };
+    });
+    res.json(result);
+  } catch (err) {
+    console.error("Error fetching subordinate tasks:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
 // New method to manually sync a task to Google
 const syncTaskToGoogle = async (req, res) => {
   try {
@@ -506,6 +662,16 @@ const getTaskById = async (req, res) => {
             },
           ],
         },
+        {
+          model: SUser,
+          as: "assignee",
+          attributes: ["id", "first_name", "last_name", "email"],
+        },
+        {
+          model: SUser,
+          as: "givenBy",
+          attributes: ["id", "first_name", "last_name", "email"],
+        },
       ],
       order: [],
     });
@@ -523,7 +689,23 @@ const getTaskById = async (req, res) => {
       createdAt: a.created_at,
       createdBy: a.user ? `${a.user.first_name} ${a.user.last_name}` : "System",
     }));
-    res.json({ ...taskJson, actions });
+    const assigneeFirst = taskJson.assignee?.first_name || null;
+    const assigneeLast = taskJson.assignee?.last_name || null;
+    const givenByFirst = taskJson.givenBy?.first_name || null;
+    const givenByLast = taskJson.givenBy?.last_name || null;
+
+    res.json({
+      ...taskJson,
+      actions,
+      assignee_email: taskJson.assignee?.email || null,
+      assignee_name: [assigneeFirst, assigneeLast].filter(Boolean).join(" ") || null,
+      given_by_email: taskJson.givenBy?.email || null,
+      given_by_name: [givenByFirst, givenByLast].filter(Boolean).join(" ") || null,
+      FirstName: assigneeFirst,
+      LastName: assigneeLast,
+      GivenByFirstName: givenByFirst,
+      GivenByLastName: givenByLast,
+    });
   } catch (error) {
     console.error("Error fetching task:", error);
     res.status(500).json({ error: "Internal server error" });
@@ -545,6 +727,8 @@ const updateTask = async (req, res) => {
     statusRemark,
   } = req.body;
 
+  const permissionGrant = req.taskPermissionGrant;
+
   // Validate statusRemark length (max 2000 characters)
   if (statusRemark && statusRemark.length > 2000) {
     return res
@@ -565,12 +749,16 @@ const updateTask = async (req, res) => {
     const normalizedCurrentUserId = currentUserId
       ? String(currentUserId)
       : undefined;
-    if (
-      normalizedCurrentUserId === undefined ||
-      (String(currentTask.assigned_by || currentTask.created_by || "") !==
-        normalizedCurrentUserId &&
-        String(currentTask.assigned_to || "") !== normalizedCurrentUserId)
-    ) {
+    const hasDirectAccess =
+      normalizedCurrentUserId !== undefined &&
+      (String(currentTask.assigned_by || currentTask.created_by || "") ===
+        normalizedCurrentUserId ||
+        String(currentTask.assigned_to || "") === normalizedCurrentUserId);
+
+    const hasScopedAccess =
+      permissionGrant && permissionGrant.action === "edit";
+
+    if (!hasDirectAccess && !hasScopedAccess) {
       return res
         .status(403)
         .json({ error: "Not authorized to edit this task" });
@@ -786,6 +974,7 @@ const updateTask = async (req, res) => {
 
 const deleteTask = async (req, res) => {
   const taskId = req.params.taskId;
+  const permissionGrant = req.taskPermissionGrant;
 
   try {
     // Check if task exists and get current data
@@ -799,10 +988,13 @@ const deleteTask = async (req, res) => {
     const normalizedCurrentUserId = currentUserId
       ? String(currentUserId)
       : undefined;
+    const hasScopedAccess =
+      permissionGrant && permissionGrant.action === "delete";
 
     if (
+      !hasScopedAccess &&
       String(currentTask.assigned_by || currentTask.created_by || "") !==
-      normalizedCurrentUserId
+        normalizedCurrentUserId
     ) {
       return res
         .status(403)
@@ -1276,6 +1468,7 @@ module.exports = {
   displayData,
   displayTask,
   displayMyTask,
+  displaySubordinateTasks,
   syncTaskToGoogle,
   getTaskById,
   updateTask,

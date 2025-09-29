@@ -18,7 +18,10 @@ const TaskCollaborator = require("./TaskCollaborator");
 User.belongsTo(Department, { foreignKey: "department_id", as: "department" });
 User.belongsTo(User, { foreignKey: "l1_manager_id", as: "l1_manager" });
 User.belongsTo(User, { foreignKey: "l2_manager_id", as: "l2_manager" });
-User.belongsTo(Designation, { foreignKey: "designation_id", as: "designation" });
+User.belongsTo(Designation, {
+  foreignKey: "designation_id",
+  as: "designation",
+});
 Task.belongsTo(User, { foreignKey: "assigned_by", as: "givenBy" });
 Task.belongsTo(User, { foreignKey: "assigned_to", as: "assignee" });
 Task.belongsTo(Project, { foreignKey: "project_id", as: "project" });
@@ -64,6 +67,35 @@ User.belongsToMany(Group, {
   otherKey: "group_id",
   as: "groups",
 });
+// Hierarchical user management
+User.belongsTo(User, { foreignKey: "l1_manager_id", as: "l1Manager" });
+User.belongsTo(User, { foreignKey: "l2_manager_id", as: "l2Manager" });
+User.hasMany(User, { foreignKey: "l1_manager_id", as: "subordinates1" });
+User.hasMany(User, { foreignKey: "l2_manager_id", as: "subordinates2" });
+
+// Role and Permission associations
+Permission.hasMany(Role, { foreignKey: "permission_id", as: "roles" });
+Role.belongsTo(Permission, { foreignKey: "permission_id", as: "permission" });
+
+// Role assigned to user
+Role.belongsTo(User, { foreignKey: "assigned_user_id", as: "assignee" });
+User.hasMany(Role, { foreignKey: "assigned_user_id", as: "assignedRoles" });
+
+// Role managed user relationship
+Role.belongsTo(User, { foreignKey: "managed_user_id", as: "manager" });
+User.hasMany(Role, { foreignKey: "managed_user_id", as: "managedRoles" });
+
+// Role scoped to department and project
+Role.belongsTo(Department, {
+  foreignKey: "department_id",
+  as: "departmentRole",
+});
+Department.hasMany(Role, {
+  foreignKey: "department_id",
+  as: "departmentRoles",
+});
+Role.belongsTo(Project, { foreignKey: "project_id", as: "projectRole" });
+Project.hasMany(Role, { foreignKey: "project_id", as: "projectRoles" });
 
 module.exports = {
   User,

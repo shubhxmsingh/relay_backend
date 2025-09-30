@@ -214,7 +214,7 @@ const createTask = async (req, res) => {
               assignedUser.first_name || assignedUser.FirstName || ""
             } ${assignedUser.last_name || assignedUser.LastName || ""}`.trim(),
             taskSummary: createdTask.description || "",
-            priority: "Normal",
+            priority: createdTask.priority || priority || null,
             // Add group information if this is a group assignment
             isGroupAssignment,
             groupName:
@@ -1351,7 +1351,11 @@ const bulkUploadTasks = async (req, res) => {
                 employee.first_name || employee.FirstName || ""
               } ${employee.last_name || employee.LastName || ""}`.trim(),
               taskSummary: createdTask.description || "",
-              priority: "Normal",
+              priority:
+                createdTask.priority ||
+                taskData.priority ||
+                taskData.TaskType ||
+                null,
             };
             // Send email asynchronously without waiting
             sendTaskAssignmentEmail(employee.email, mailDetails, {

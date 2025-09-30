@@ -1,5 +1,16 @@
 const nodemailer = require('nodemailer');
 
+const formatPriorityLabel = (value) => {
+  if (!value && value !== 0) return 'Normal';
+  const str = String(value).trim();
+  if (!str) return 'Normal';
+  return str
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ') || 'Normal';
+};
+
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
@@ -233,7 +244,7 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     employeeName,
     taskName,
     targetDate,
-    priority,
+  priority: formatPriorityLabel(priority),
     assignedBy,
     assignedDate,
     taskSummary,

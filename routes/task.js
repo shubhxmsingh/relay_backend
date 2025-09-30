@@ -11,14 +11,14 @@ router.use(auth);
 // Specific routes first
 router.post(
   "/createTask",
-  taskPermission("create"),
   upload.single("file"),
+  taskPermission("create"),
   taskController.createTask
 );
 router.post(
   "/bulkUpload",
-  taskPermission("create"),
   upload.single("file"),
+  taskPermission("create"),
   taskController.bulkUploadTasks
 );
 router.post("/sync-all-tasks", taskController.syncAllUserTasks);

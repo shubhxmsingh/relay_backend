@@ -1,4 +1,10 @@
-const { Project, Department, User, Notification } = require("../models");
+const {
+  Project,
+  Department,
+  User,
+  Notification,
+  ProjectMember,
+} = require("../models");
 
 // Get all projects created by the current user
 const getProjects = async (req, res) => {
@@ -7,14 +13,94 @@ const getProjects = async (req, res) => {
     if (!userId)
       return res.status(401).json({ error: "User not authenticated" });
 
-    const projects = await Project.findAll({
-      where: { created_by: userId },
-      include: [
-        { model: Department, as: "department", attributes: ["id", "name"] },
-      ],
-      order: [["created_at", "DESC"]],
+    const [ownedProjects, userWithProjects] = await Promise.all([
+      Project.findAll({
+        where: { created_by: userId },
+        include: [
+          {
+            model: Department,
+            as: "department",
+            attributes: ["id", "name"],
+          },
+          {
+            model: User,
+            as: "creator",
+            attributes: ["id", "first_name", "last_name", "email"],
+          },
+        ],
+        order: [["created_at", "DESC"]],
+      }),
+      User.findByPk(userId, {
+        include: [
+          {
+            model: Project,
+            as: "projects",
+            include: [
+              {
+                model: Department,
+                as: "department",
+                attributes: ["id", "name"],
+              },
+              {
+                model: User,
+                as: "creator",
+                attributes: ["id", "first_name", "last_name", "email"],
+              },
+            ],
+          },
+        ],
+      }),
+    ]);
+
+    const membershipProjects = userWithProjects?.projects || [];
+    const projectMap = new Map();
+
+    ownedProjects.forEach((project) => {
+      const json = project.toJSON();
+      projectMap.set(json.id, {
+        ...json,
+        ownerName: json.creator
+          ? `${json.creator.first_name || ""} ${
+              json.creator.last_name || ""
+            }`.trim()
+          : null,
+        isOwner: true,
+        membershipRole: "owner",
+        membershipJoinedAt: null,
+      });
     });
-    res.json(projects);
+
+    membershipProjects.forEach((project) => {
+      const json = project.toJSON();
+      const existing = projectMap.get(json.id);
+      const joinedAt = json.ProjectMember?.added_at || null;
+
+      const normalized = {
+        ...json,
+        ownerName:
+          json.creator &&
+          `${json.creator.first_name || ""} ${json.creator.last_name || ""}`.trim(),
+        isOwner: existing ? existing.isOwner : json.created_by === userId,
+        membershipRole: existing
+          ? existing.isOwner
+            ? "owner"
+            : "member"
+          : "member",
+        membershipJoinedAt: existing?.membershipJoinedAt || joinedAt,
+      };
+
+      delete normalized.ProjectMember;
+
+      projectMap.set(json.id, normalized);
+    });
+
+    const combined = Array.from(projectMap.values()).sort((a, b) => {
+      const left = new Date(a.created_at || a.createdAt || 0).getTime();
+      const right = new Date(b.created_at || b.createdAt || 0).getTime();
+      return right - left;
+    });
+
+    res.json(combined);
   } catch (error) {
     console.error("Error fetching projects:", error);
     res.status(500).json({ error: "Internal server error" });
@@ -66,6 +152,20 @@ const createProject = async (req, res) => {
         { model: Department, as: "department", attributes: ["id", "name"] },
       ],
     });
+
+    try {
+      await ProjectMember.findOrCreate({
+        where: {
+          project_id: project.id,
+          user_id: userId,
+        },
+      });
+    } catch (membershipError) {
+      console.warn(
+        "Failed to ensure project membership for creator:",
+        membershipError.message
+      );
+    }
     // Notify creator
     try {
       await Notification.create({

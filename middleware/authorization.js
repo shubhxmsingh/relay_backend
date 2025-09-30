@@ -46,7 +46,52 @@ exports.taskPermission = (action) => async (req, res, next) => {
     const userId = req.user?.userId;
     if (!userId) return res.status(401).json({ error: "Unauthorized" });
 
+    const actionKey = String(action || "").toLowerCase();
+
+    if (actionKey === "create") {
+      const normalizedUserId = normalizeId(userId);
+      const roles = await Role.findAll({
+        where: { assigned_user_id: userId },
+        include: [{ model: Permission, as: "permission", attributes: ["name"] }],
+      });
+
+      const scopes = aggregateScopes(roles);
+      const body = req.body || {};
+      const departmentId = normalizeId(body.department_id || body.departmentId);
+      const projectId = normalizeId(body.project_id || body.projectId);
+      const assigneeId = normalizeId(body.assigned_to || body.assignedTo);
+      const creatorId = normalizeId(body.created_by || body.createdBy);
+
+      const allowed =
+        scopes.global.create ||
+        (departmentId && scopes.department.create.has(departmentId)) ||
+        (projectId && scopes.project.create.has(projectId)) ||
+        (assigneeId && scopes.user.create.has(assigneeId)) ||
+        (creatorId && scopes.user.create.has(creatorId)) ||
+        (assigneeId && assigneeId === normalizedUserId) ||
+        (creatorId && creatorId === normalizedUserId);
+
+      if (!allowed) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
+      req.taskPermissionGrant = {
+        action: actionKey,
+        level: scopes.global.create ? "global" : "scoped",
+        scopeMeta: {
+          departmentId,
+          projectId,
+          assigneeId,
+        },
+      };
+      return next();
+    }
+
     const taskId = req.params.taskId;
+    if (!taskId) {
+      return res.status(400).json({ error: "Task id required" });
+    }
+
     const task = await Task.findByPk(taskId, {
       include: [
         { model: Project, as: "project", attributes: ["id", "department_id"] },
@@ -60,7 +105,6 @@ exports.taskPermission = (action) => async (req, res, next) => {
     const assigneeId = normalizeId(task.assigned_to);
     const isDirectAssigner = assignerId && assignerId === normalizedUserId;
     const isDirectAssignee = assigneeId && assigneeId === normalizedUserId;
-    const actionKey = action.toLowerCase();
 
     // Direct relationships bypass scope checks for allowed actions
     const directAccessAllowed =

@@ -14,17 +14,16 @@ const Department = sequelize.define(
     name: {
       type: DataTypes.STRING(100),
       allowNull: false,
-      unique: true,
     },
     created_at: {
       type: DataTypes.DATE,
       allowNull: false,
-      defaultValue: Sequelize.literal("getutcdate()"),
+      defaultValue: Sequelize.literal('GETUTCDATE()'),
     },
     updated_at: {
       type: DataTypes.DATE,
       allowNull: false,
-      defaultValue: Sequelize.literal("getutcdate()"),
+      defaultValue: Sequelize.literal('GETUTCDATE()'),
     },
   },
   {
@@ -33,6 +32,12 @@ const Department = sequelize.define(
     createdAt: "created_at",
     updatedAt: "updated_at",
     underscored: true,
+    indexes: [
+      {
+        unique: true,
+        fields: ['name']
+      }
+    ]
   }
 );
 module.exports = Department;

@@ -96,12 +96,12 @@ const User = sequelize.define(
     created_at: {
       type: DataTypes.DATE, // datetime2
       allowNull: false,
-      defaultValue: Sequelize.literal("getutcdate()"),
+      defaultValue: Sequelize.literal('GETUTCDATE()'),
     },
     updated_at: {
       type: DataTypes.DATE, // datetime2
       allowNull: false,
-      defaultValue: Sequelize.literal("getutcdate()"),
+      defaultValue: Sequelize.literal('GETUTCDATE()'),
     },
   },
   {

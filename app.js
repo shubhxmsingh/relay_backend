@@ -44,6 +44,9 @@ app.get("/", (req, res) => {
   res.send("API is running");
 });
 
+// Mount API routes
+app.use("/api", routes);
+
 app.get("/api/ping", (req, res) => {
   res.json({ message: "pong" });
 });
@@ -55,7 +58,5 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir);
 }
 
-// Mount API routes
-app.use("/api", routes);
 
 module.exports = app;

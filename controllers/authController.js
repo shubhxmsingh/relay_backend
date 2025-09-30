@@ -97,30 +97,42 @@ const getDepartmentById = async (req, res) => {
 // --- Public self-registration ---
 const registerUser = async (req, res) => {
   try {
-    const { FirstName, LastName, email, password, department_id } =
-      req.body || {};
+    const { FirstName, LastName, email, password, department_id } = req.body || {};
+
     if (!FirstName || !LastName || !email || !password) {
       return res.status(400).json({ message: "Missing required fields" });
     }
 
-    // Enforce domain allowlist
     const domain = getEmailDomain(email);
     if (!ALLOWED_DOMAINS.has(domain)) {
       return res.status(403).json({ message: "Email domain is not allowed" });
     }
 
-    // Unique email check
-    const existing = await SUser.findOne({
+    const existingUser = await SUser.findOne({
       where: { email },
-      attributes: ["id"],
+      attributes: ["id", "password_hash"],
     });
-    if (existing) {
-      return res.status(409).json({ message: "Email already registered" });
-    }
 
     const password_hash = await bcrypt.hash(password, 10);
-    const empSuffix = String(Date.now()).slice(-7); // 7 digits -> EMP + 7 = 10 chars
+
+    if (existingUser) {
+      if (existingUser.password_hash) {
+        return res.status(400).json({ message: "You already registered. Please login." });
+      }
+
+      await existingUser.update({
+        password_hash,
+        first_name: FirstName,
+        last_name: LastName,
+        department_id: department_id || null,
+      });
+
+      return res.json({ message: "User registered successfully" });
+    }
+
+    const empSuffix = String(Date.now()).slice(-7);
     const employee_code = `EMP${empSuffix}`;
+
     await SUser.create({
       employee_code,
       first_name: FirstName,
@@ -129,12 +141,11 @@ const registerUser = async (req, res) => {
       password_hash,
       department_id: department_id || null,
     });
+
     return res.status(201).json({ message: "Account created successfully" });
   } catch (err) {
-    if (err && err.name === "SequelizeUniqueConstraintError") {
-      return res
-        .status(409)
-        .json({ message: "Email or EmpCode already exists" });
+    if (err?.name === "SequelizeUniqueConstraintError") {
+      return res.status(409).json({ message: "Email or EmpCode already exists" });
     }
     console.error("registerUser error:", err);
     return res.status(500).json({ message: "Server error" });

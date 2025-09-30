@@ -52,7 +52,9 @@ exports.taskPermission = (action) => async (req, res, next) => {
       const normalizedUserId = normalizeId(userId);
       const roles = await Role.findAll({
         where: { assigned_user_id: userId },
-        include: [{ model: Permission, as: "permission", attributes: ["name"] }],
+        include: [
+          { model: Permission, as: "permission", attributes: ["name"] },
+        ],
       });
 
       const scopes = aggregateScopes(roles);
@@ -101,7 +103,8 @@ exports.taskPermission = (action) => async (req, res, next) => {
     if (!task) return res.status(404).json({ error: "Task not found" });
 
     const normalizedUserId = normalizeId(userId);
-    const assignerId = normalizeId(task.assigned_by) || normalizeId(task.created_by);
+    const assignerId =
+      normalizeId(task.assigned_by) || normalizeId(task.created_by);
     const assigneeId = normalizeId(task.assigned_to);
     const isDirectAssigner = assignerId && assignerId === normalizedUserId;
     const isDirectAssignee = assigneeId && assigneeId === normalizedUserId;
@@ -157,20 +160,11 @@ exports.taskPermission = (action) => async (req, res, next) => {
       scopes.department[actionKey]?.has(taskDepartmentId)
     ) {
       grantMeta = { level: "department", scopeId: taskDepartmentId };
-    } else if (
-      taskProjectId &&
-      scopes.project[actionKey]?.has(taskProjectId)
-    ) {
+    } else if (taskProjectId && scopes.project[actionKey]?.has(taskProjectId)) {
       grantMeta = { level: "project", scopeId: taskProjectId };
-    } else if (
-      assigneeId &&
-      scopes.user[actionKey]?.has(assigneeId)
-    ) {
+    } else if (assigneeId && scopes.user[actionKey]?.has(assigneeId)) {
       grantMeta = { level: "user", scopeId: assigneeId, relation: "assignee" };
-    } else if (
-      assignerId &&
-      scopes.user[actionKey]?.has(assignerId)
-    ) {
+    } else if (assignerId && scopes.user[actionKey]?.has(assignerId)) {
       grantMeta = { level: "user", scopeId: assignerId, relation: "assigner" };
     }
 

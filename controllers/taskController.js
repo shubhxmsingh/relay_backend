@@ -127,7 +127,6 @@ const createTask = async (req, res) => {
 
   const file_attachment = req.file ? req.file.filename : null;
 
-
   try {
     let assignedUsers = [];
     let isGroupAssignment = false;
@@ -168,8 +167,8 @@ const createTask = async (req, res) => {
     const creatorUser = created_by
       ? await findUserById(created_by)
       : req.user
-        ? await findUserById(req.user.userId)
-        : null;
+      ? await findUserById(req.user.userId)
+      : null;
 
     // Create tasks for each assigned user
     for (const assignedUser of assignedUsers) {
@@ -190,7 +189,7 @@ const createTask = async (req, res) => {
       // Create task in database
       const createdTaskId = await Task.create(taskData);
 
-      console.log("creaetdTaskId", createdTaskId)
+      console.log("creaetdTaskId", createdTaskId);
 
       // Get the created task details
       const createdTask = await Task.getTaskById(createdTaskId);
@@ -206,14 +205,16 @@ const createTask = async (req, res) => {
               ? new Date(createdTask.due_date).toLocaleDateString()
               : "-",
             assignedBy: creatorUser
-              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${creatorUser.last_name || creatorUser.LastName || ""
+              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${
+                  creatorUser.last_name || creatorUser.LastName || ""
                 }`.trim()
               : "Unknown",
             assignedDate: createdTask.created_at
               ? new Date(createdTask.created_at).toLocaleDateString()
               : new Date().toLocaleDateString(),
-            employeeName: `${assignedUser.first_name || assignedUser.FirstName || ""
-              } ${assignedUser.last_name || assignedUser.LastName || ""}`.trim(),
+            employeeName: `${
+              assignedUser.first_name || assignedUser.FirstName || ""
+            } ${assignedUser.last_name || assignedUser.LastName || ""}`.trim(),
             taskSummary: createdTask.description || "",
             priority: createdTask.priority || priority || null,
             // Add group information if this is a group assignment
@@ -223,17 +224,19 @@ const createTask = async (req, res) => {
             groupMembers:
               isGroupAssignment && groupData
                 ? groupData.members
-                  ?.map((m) =>
-                    `${m.first_name || m.FirstName || ""} ${m.last_name || m.LastName || ""
+                    ?.map((m) =>
+                      `${m.first_name || m.FirstName || ""} ${
+                        m.last_name || m.LastName || ""
                       }`.trim()
-                  )
-                  .join(", ")
+                    )
+                    .join(", ")
                 : undefined,
           };
 
           await sendTaskAssignmentEmail(assignedUser.email, mailDetails, {
             fromName: creatorUser
-              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${creatorUser.last_name || creatorUser.LastName || ""
+              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${
+                  creatorUser.last_name || creatorUser.LastName || ""
                 }`.trim()
               : undefined,
             fromEmail: creatorUser?.email,
@@ -270,7 +273,8 @@ const createTask = async (req, res) => {
               taskTitle: createdTask.title,
               assignedToId: assignedUser.id,
               assignerName: creatorUser
-                ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${creatorUser.last_name || creatorUser.LastName || ""
+                ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${
+                    creatorUser.last_name || creatorUser.LastName || ""
                   }`.trim()
                 : undefined,
             },
@@ -580,8 +584,8 @@ const displaySubordinateTasks = async (req, res) => {
         hierarchyLevel: level1Ids.has(json.assigned_to)
           ? 1
           : level2Ids.has(json.assigned_to)
-            ? 2
-            : null,
+          ? 2
+          : null,
         scopeMeta: {
           viaDepartment: normalizedDeptId
             ? viewDeptSet.has(normalizedDeptId)
@@ -696,9 +700,11 @@ const getTaskById = async (req, res) => {
       ...taskJson,
       actions,
       assignee_email: taskJson.assignee?.email || null,
-      assignee_name: [assigneeFirst, assigneeLast].filter(Boolean).join(" ") || null,
+      assignee_name:
+        [assigneeFirst, assigneeLast].filter(Boolean).join(" ") || null,
       given_by_email: taskJson.givenBy?.email || null,
-      given_by_name: [givenByFirst, givenByLast].filter(Boolean).join(" ") || null,
+      given_by_name:
+        [givenByFirst, givenByLast].filter(Boolean).join(" ") || null,
       FirstName: assigneeFirst,
       LastName: assigneeLast,
       GivenByFirstName: givenByFirst,
@@ -868,8 +874,9 @@ const updateTask = async (req, res) => {
     try {
       const actorName =
         (req.user &&
-          `${req.user.first_name || req.user.FirstName || ""} ${req.user.last_name || req.user.LastName || ""
-            }`.trim()) ||
+          `${req.user.first_name || req.user.FirstName || ""} ${
+            req.user.last_name || req.user.LastName || ""
+          }`.trim()) ||
         undefined;
       const statusChanged =
         status && currentTask.status && status !== currentTask.status;
@@ -910,9 +917,11 @@ const updateTask = async (req, res) => {
             userId: currentTask.assigned_by || currentTask.created_by,
             type: "task_status_changed",
             title: "Status updated",
-            message: `${actorName || "User"
-              } has updated the task status to ${status} for ${updatedTask.title ? '"' + updatedTask.title + '"' : "a task"
-              } given by you.${remarkSuffix}`,
+            message: `${
+              actorName || "User"
+            } has updated the task status to ${status} for ${
+              updatedTask.title ? '"' + updatedTask.title + '"' : "a task"
+            } given by you.${remarkSuffix}`,
             meta: {
               taskId: updatedTask.id,
               previousStatus: currentTask.status,
@@ -958,7 +967,7 @@ const updateTask = async (req, res) => {
           );
         }
       }
-    } catch { }
+    } catch {}
 
     res.json({ message: "Task updated successfully", task: updatedTask });
   } catch (err) {
@@ -989,7 +998,7 @@ const deleteTask = async (req, res) => {
     if (
       !hasScopedAccess &&
       String(currentTask.assigned_by || currentTask.created_by || "") !==
-      normalizedCurrentUserId
+        normalizedCurrentUserId
     ) {
       return res
         .status(403)
@@ -1054,8 +1063,9 @@ const deleteTask = async (req, res) => {
       if (currentTask.assigned_to) {
         const actorName =
           (req.user &&
-            `${req.user.first_name || req.user.FirstName || ""} ${req.user.last_name || req.user.LastName || ""
-              }`.trim()) ||
+            `${req.user.first_name || req.user.FirstName || ""} ${
+              req.user.last_name || req.user.LastName || ""
+            }`.trim()) ||
           undefined;
         await Notifications.create({
           userId: currentTask.assigned_to,
@@ -1251,7 +1261,8 @@ const bulkUploadTasks = async (req, res) => {
       // Validate required fields
       if (!taskData.title || !taskData.assigned_to || !taskData.due_date) {
         errors.push(
-          `Row ${i + 2
+          `Row ${
+            i + 2
           }: Missing required fields (Title, Assigned To, or Due Date)`
         );
         continue;
@@ -1301,7 +1312,8 @@ const bulkUploadTasks = async (req, res) => {
           }
         } catch (dateError) {
           errors.push(
-            `Row ${i + 2}: Invalid date format for due_date: "${taskData.due_date
+            `Row ${i + 2}: Invalid date format for due_date: "${
+              taskData.due_date
             }"`
           );
           continue;
@@ -1333,13 +1345,15 @@ const bulkUploadTasks = async (req, res) => {
               targetDate: createdTask.due_date
                 ? new Date(createdTask.due_date).toLocaleDateString()
                 : "-",
-              assignedBy: `${decoded.FirstName || decoded.first_name || ""} ${decoded.LastName || decoded.last_name || ""
-                }`.trim(),
+              assignedBy: `${decoded.FirstName || decoded.first_name || ""} ${
+                decoded.LastName || decoded.last_name || ""
+              }`.trim(),
               assignedDate: createdTask.created_at
                 ? new Date(createdTask.created_at).toLocaleDateString()
                 : new Date().toLocaleDateString(),
-              employeeName: `${employee.first_name || employee.FirstName || ""
-                } ${employee.last_name || employee.LastName || ""}`.trim(),
+              employeeName: `${
+                employee.first_name || employee.FirstName || ""
+              } ${employee.last_name || employee.LastName || ""}`.trim(),
               taskSummary: createdTask.description || "",
               priority:
                 createdTask.priority ||
@@ -1349,10 +1363,11 @@ const bulkUploadTasks = async (req, res) => {
             };
             // Send email asynchronously without waiting
             sendTaskAssignmentEmail(employee.email, mailDetails, {
-              fromName: `${decoded.FirstName || decoded.first_name || ""} ${decoded.LastName || decoded.last_name || ""
-                }`.trim(),
+              fromName: `${decoded.FirstName || decoded.first_name || ""} ${
+                decoded.LastName || decoded.last_name || ""
+              }`.trim(),
               fromEmail: decoded.email,
-            }).catch(() => { }); // Ignore email errors
+            }).catch(() => {}); // Ignore email errors
           }
 
           // Sync to Google services asynchronously (don't wait)

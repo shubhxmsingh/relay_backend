@@ -1,22 +1,24 @@
-const nodemailer = require('nodemailer');
+const nodemailer = require("nodemailer");
 
 const formatPriorityLabel = (value) => {
-  if (!value && value !== 0) return 'Normal';
+  if (!value && value !== 0) return "Normal";
   const str = String(value).trim();
-  if (!str) return 'Normal';
-  return str
-    .split(/[\s_-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-    .join(' ') || 'Normal';
+  if (!str) return "Normal";
+  return (
+    str
+      .split(/[\s_-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+      .join(" ") || "Normal"
+  );
 };
 
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
+  service: "gmail",
   auth: {
     user: process.env.GMAIL_USER, // Your Gmail address
-    pass: process.env.GMAIL_PASS  // App password (not your Gmail password)
-  }
+    pass: process.env.GMAIL_PASS, // App password (not your Gmail password)
+  },
 });
 
 function renderTaskAssignmentEmail(vars) {
@@ -40,7 +42,7 @@ function renderTaskAssignmentEmail(vars) {
     companyAddress,
     isGroupAssignment,
     groupName,
-    groupMembers
+    groupMembers,
   } = vars;
 
   return `<!doctype html>
@@ -103,10 +105,14 @@ function renderTaskAssignmentEmail(vars) {
                             <td valign="middle" style="padding-right:10px;">
                               <span style="font-family:Arial, Helvetica, sans-serif; font-size:18px; font-weight:700; color:#0a0a0a; white-space:nowrap; display:inline-block;">${companyName}</span>
                             </td>
-                            ${logoSrc ? `
+                            ${
+                              logoSrc
+                                ? `
                             <td valign="middle">
                               <img src="${logoSrc}" height="36" alt="${companyName}" style="display:block; border:0; height:36px; width:auto; max-width:160px;">
-                            </td>` : ''}
+                            </td>`
+                                : ""
+                            }
                           </tr>
                         </table>
                       </a>
@@ -146,7 +152,9 @@ function renderTaskAssignmentEmail(vars) {
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Date of Assignment</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${assignedDate}</td>
                         </tr>
-                        ${isGroupAssignment ? `
+                        ${
+                          isGroupAssignment
+                            ? `
                         <tr>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Group Assignment</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: <strong>${groupName}</strong></td>
@@ -155,7 +163,9 @@ function renderTaskAssignmentEmail(vars) {
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Group Members</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${groupMembers}</td>
                         </tr>
-                        ` : ''}
+                        `
+                            : ""
+                        }
                         <tr>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0; vertical-align:top;">Summary</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${taskSummary}</td>
@@ -195,8 +205,8 @@ async function sendOTPEmail(to, otp) {
   const mailOptions = {
     from: process.env.GMAIL_USER,
     to,
-    subject: 'Your OTP for Password Reset',
-    text: `Your OTP is: ${otp}. It is valid for 10 minutes.`
+    subject: "Your OTP for Password Reset",
+    text: `Your OTP is: ${otp}. It is valid for 10 minutes.`,
   };
   await transporter.sendMail(mailOptions);
 }
@@ -207,34 +217,34 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     targetDate,
     assignedBy,
     assignedDate,
-    employeeName = '',
-    taskSummary = '',
-    priority = 'Normal',
-    department = '',
-    references = '',
+    employeeName = "",
+    taskSummary = "",
+    priority = "Normal",
+    department = "",
+    references = "",
     isGroupAssignment = false,
-    groupName = '',
-    groupMembers = ''
+    groupName = "",
+    groupMembers = "",
   } = taskDetails;
 
-  const fromName = sender.fromName || assignedBy || 'Karma';
+  const fromName = sender.fromName || assignedBy || "Karma";
   const fromEmail = process.env.GMAIL_USER; // must be authenticated account
   const replyTo = sender.fromEmail || undefined;
 
-  const appUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+  const appUrl = process.env.FRONTEND_URL || "http://localhost:3000";
   const taskUrl = `${appUrl}/task`;
-  const companyName = process.env.COMPANY_NAME || 'V-Mart';
-  const productName = process.env.PRODUCT_NAME || 'Karma';
-  const logoUrl = process.env.COMPANY_LOGO_URL || '';
-  const logoPath = process.env.COMPANY_LOGO_PATH || '';
+  const companyName = process.env.COMPANY_NAME || "V-Mart";
+  const productName = process.env.PRODUCT_NAME || "Karma";
+  const logoUrl = process.env.COMPANY_LOGO_URL || "";
+  const logoPath = process.env.COMPANY_LOGO_PATH || "";
   const supportEmail = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER;
-  const companyAddress = process.env.COMPANY_ADDRESS || '';
+  const companyAddress = process.env.COMPANY_ADDRESS || "";
   const year = new Date().getFullYear();
 
   // Choose logo source: prefer CID if local file provided
   const useCid = !!logoPath;
-  const logoCid = useCid ? 'vmartlogo@karma' : undefined;
-  const logoSrc = useCid ? `cid:${logoCid}` : (logoUrl || '');
+  const logoCid = useCid ? "vmartlogo@karma" : undefined;
+  const logoSrc = useCid ? `cid:${logoCid}` : logoUrl || "";
 
   const html = renderTaskAssignmentEmail({
     appUrl,
@@ -244,7 +254,7 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     employeeName,
     taskName,
     targetDate,
-  priority: formatPriorityLabel(priority),
+    priority: formatPriorityLabel(priority),
     assignedBy,
     assignedDate,
     taskSummary,
@@ -256,7 +266,7 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     companyAddress,
     isGroupAssignment,
     groupName,
-    groupMembers
+    groupMembers,
   });
 
   const mailOptions = {
@@ -265,11 +275,15 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     replyTo,
     subject: `New Task Assigned: ${taskName}`,
     html,
-    attachments: useCid ? [{
-      filename: 'vmart-logo.png',
-      path: logoPath,
-      cid: logoCid
-    }] : undefined
+    attachments: useCid
+      ? [
+          {
+            filename: "vmart-logo.png",
+            path: logoPath,
+            cid: logoCid,
+          },
+        ]
+      : undefined,
   };
   await transporter.sendMail(mailOptions);
 }

@@ -6,6 +6,7 @@ const { sendOTPEmail } = require("../utils/email");
 const {
   User: SUser,
   Department: SDepartment,
+  Designation: SDesignation,
   PasswordResetToken: SPasswordResetToken,
 } = require("../models");
 const { Op, fn, col, where } = require("sequelize");
@@ -16,11 +17,7 @@ const GoogleService = require("../services/googleService");
 const JWT_SECRET = process.env.JWT_SECRET;
 
 // Domain allowlist for authentication
-const ALLOWED_DOMAINS = new Set([
-  "limeroad.com",
-  "vmart.co.in",
-  "vmartretail.com",
-]);
+const ALLOWED_DOMAINS = new Set(["limeroad.com", "relay.com"]);
 
 const buildCookieOptions = (overrides = {}) => {
   const secure = process.env.NODE_ENV === "production";
@@ -94,10 +91,35 @@ const getDepartmentById = async (req, res) => {
   }
 };
 
+const getDesignations = async (req, res) => {
+  try {
+    const designations = await SDesignation.findAll({
+      attributes: ["id", "name"],
+      order: [["name", "ASC"]],
+    });
+    res.json(designations);
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+const getDesignationById = async (req, res) => {
+  try {
+    const designation = await SDesignation.findByPk(req.params.id, {
+      attributes: ["id", "name"],
+    });
+    if (!designation) return res.status(404).json({ message: "Not found" });
+    res.json(designation);
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
 // --- Public self-registration ---
 const registerUser = async (req, res) => {
   try {
-    const { FirstName, LastName, email, password, department_id } = req.body || {};
+    const { FirstName, LastName, email, password, department_id } =
+      req.body || {};
 
     if (!FirstName || !LastName || !email || !password) {
       return res.status(400).json({ message: "Missing required fields" });
@@ -117,7 +139,9 @@ const registerUser = async (req, res) => {
 
     if (existingUser) {
       if (existingUser.password_hash) {
-        return res.status(400).json({ message: "You already registered. Please login." });
+        return res
+          .status(400)
+          .json({ message: "You already registered. Please login." });
       }
 
       await existingUser.update({
@@ -145,7 +169,9 @@ const registerUser = async (req, res) => {
     return res.status(201).json({ message: "Account created successfully" });
   } catch (err) {
     if (err?.name === "SequelizeUniqueConstraintError") {
-      return res.status(409).json({ message: "Email or EmpCode already exists" });
+      return res
+        .status(409)
+        .json({ message: "Email or EmpCode already exists" });
     }
     console.error("registerUser error:", err);
     return res.status(500).json({ message: "Server error" });
@@ -605,6 +631,8 @@ const getGoogleConnectionStatus = async (req, res) => {
 module.exports = {
   getDepartments,
   getDepartmentById,
+  getDesignations,
+  getDesignationById,
   registerUser,
   createUser,
   loginUser,

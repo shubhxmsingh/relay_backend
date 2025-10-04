@@ -15,8 +15,46 @@ const { decodeToken } = require("../utils/jwt");
 const GoogleService = require("../services/googleService");
 const { sendOTPEmail, sendTaskAssignmentEmail } = require("../utils/email");
 const XLSX = require("xlsx");
-const { Op } = require("sequelize");
+const { Op, fn, col, where } = require("sequelize");
 const { aggregateScopes } = require("../utils/roleScope");
+const fs = require("fs");
+const path = require("path");
+const UPLOADS_DIR = path.join(__dirname, "..", "uploads");
+
+const normalizeEmailValue = (value) =>
+  typeof value === "string" ? value.trim().toLowerCase() : null;
+
+const deleteAttachmentFile = (fileName) => {
+  if (!fileName) return;
+  const safeName = path.basename(fileName);
+  if (safeName !== fileName) return; // prevent directory traversal
+  const filePath = path.join(UPLOADS_DIR, safeName);
+  fs.unlink(filePath, (err) => {
+    if (err && err.code !== "ENOENT") {
+      console.warn("Failed to delete attachment", safeName, err.message);
+    }
+  });
+};
+
+const cleanupAttachmentIfOrphaned = async (fileName, excludeTaskId = null) => {
+  if (!fileName) return;
+  const safeName = path.basename(fileName);
+  if (safeName !== fileName) return;
+
+  const where = { file_attachment: safeName };
+  if (excludeTaskId) {
+    where.id = { [Op.ne]: excludeTaskId };
+  }
+
+  try {
+    const remaining = await STask.count({ where });
+    if (remaining === 0) {
+      deleteAttachmentFile(safeName);
+    }
+  } catch (err) {
+    console.warn("Failed to inspect attachment references", err.message);
+  }
+};
 
 // Helper: Notifications wrapper using Sequelize Notification
 const Notifications = {
@@ -94,7 +132,11 @@ async function findUserById(userId) {
   return await SUser.findByPk(userId);
 }
 async function findUserByEmail(email) {
-  return await SUser.findOne({ where: { email } });
+  const normalizedEmail = normalizeEmailValue(email);
+  if (!normalizedEmail) return null;
+  return await SUser.findOne({
+    where: where(fn("LOWER", col("email")), normalizedEmail),
+  });
 }
 async function findUserByName(fullName) {
   if (!fullName) return null;
@@ -125,7 +167,8 @@ const createTask = async (req, res) => {
     group_id, // New field for group assignments
   } = req.body;
 
-  const file_attachment = req.file ? req.file.filename : null;
+  const uploadedFileName = req.file ? req.file.filename : null;
+  const uploadedOriginalName = req.file ? req.file.originalname : null;
 
   try {
     let assignedUsers = [];
@@ -183,7 +226,7 @@ const createTask = async (req, res) => {
         kpi,
         priority,
         project_id: project_id || null,
-        // file_attachment,
+        file_attachment: uploadedFileName,
       };
 
       // Create task in database
@@ -315,12 +358,20 @@ const createTask = async (req, res) => {
       ? `Task created successfully for ${createdTasks.length} group members`
       : "Task created successfully";
 
-    res.status(201).json({
+    const responsePayload = {
       message,
       createdTasks: createdTasks.length,
       isGroupAssignment,
       groupName: isGroupAssignment && groupData ? groupData.name : undefined,
-    });
+    };
+
+    if (uploadedFileName) {
+      responsePayload.attachment = uploadedFileName;
+      responsePayload.attachmentOriginalName =
+        uploadedOriginalName || uploadedFileName;
+    }
+
+    res.status(201).json(responsePayload);
   } catch (err) {
     console.error("Error in createTask:", err);
     res.status(500).json({ error: "Database error: " + err.message });
@@ -731,6 +782,12 @@ const updateTask = async (req, res) => {
     statusRemark,
   } = req.body;
 
+  const newFileName = req.file ? req.file.filename : null;
+  const newFileOriginalName = req.file ? req.file.originalname : null;
+  const removeAttachment =
+    req.body?.remove_attachment === "true" ||
+    req.body?.removeAttachment === "true";
+
   const permissionGrant = req.taskPermissionGrant;
 
   // Validate statusRemark length (max 2000 characters)
@@ -781,7 +838,7 @@ const updateTask = async (req, res) => {
           remarks: statusRemark,
         });
       }
-      await Task.updateTask(taskId, {
+      const updatePayload = {
         title,
         description,
         status,
@@ -792,7 +849,23 @@ const updateTask = async (req, res) => {
         kpi,
         project_id,
         statusRemark,
-      });
+      };
+
+      const hadExistingFile = !!currentTask.file_attachment;
+      const shouldRemoveExistingFile =
+        (newFileName || removeAttachment) && hadExistingFile;
+
+      if (newFileName) {
+        updatePayload.file_attachment = newFileName;
+      } else if (removeAttachment) {
+        updatePayload.file_attachment = null;
+      }
+
+      await Task.updateTask(taskId, updatePayload);
+
+      if (shouldRemoveExistingFile) {
+        await cleanupAttachmentIfOrphaned(currentTask.file_attachment, taskId);
+      }
     } catch (updateError) {
       console.error("Error updating task in database:", updateError);
       return res
@@ -802,6 +875,9 @@ const updateTask = async (req, res) => {
 
     // Get updated task data
     const updatedTask = await Task.getTaskById(taskId);
+    if (updatedTask && newFileName && newFileOriginalName) {
+      updatedTask.setDataValue("attachmentOriginalName", newFileOriginalName);
+    }
 
     // Sync to Google if task is assigned to someone with Google integration
 
@@ -1058,6 +1134,9 @@ const deleteTask = async (req, res) => {
     // Delete task from database
     await Task.deleteTask(taskId);
 
+    // Delete local attachment if present and no other tasks reference it
+    await cleanupAttachmentIfOrphaned(currentTask.file_attachment);
+
     // Notify assignee about deletion
     try {
       if (currentTask.assigned_to) {
@@ -1117,39 +1196,60 @@ const bulkUploadTasks = async (req, res) => {
 
     // Pre-validate all employees for better performance
     const employeeValidation = {};
+    let emailHeaderIndex = headers.findIndex((h) =>
+      String(h || "")
+        .toLowerCase()
+        .includes("email")
+    );
+    if (emailHeaderIndex === -1) {
+      emailHeaderIndex = headers.findIndex((h) =>
+        String(h || "")
+          .toLowerCase()
+          .includes("assigned")
+      );
+    }
+
     const uniqueEmails = [
       ...new Set(
         dataRows
           .map((row) => {
-            const emailIndex = headers.findIndex((h) =>
-              h.toLowerCase().includes("email")
-            );
-            return emailIndex >= 0 ? row[emailIndex] : null;
+            let candidate = null;
+            if (emailHeaderIndex >= 0) {
+              candidate = normalizeEmailValue(row[emailHeaderIndex]);
+            }
+            if (!candidate) {
+              const found = row.find(
+                (value) => typeof value === "string" && value.includes("@")
+              );
+              candidate = normalizeEmailValue(found);
+            }
+            return candidate;
           })
           .filter(Boolean)
       ),
     ];
-
     // Batch validate all unique emails for better performance
-    const emailPromises = uniqueEmails.map(async (email) => {
-      if (email && email.includes("@")) {
-        const trimmedEmail = email.trim();
-        const employee = await findUserByEmail(trimmedEmail);
+    const emailPromises = uniqueEmails.map(async (normalizedEmail) => {
+      if (normalizedEmail && normalizedEmail.includes("@")) {
+        const employee = await findUserByEmail(normalizedEmail);
 
         // Fallback: try name lookup if email fails
         if (!employee) {
-          const emailUsername = trimmedEmail.split("@")[0];
+          const emailUsername = normalizedEmail.split("@")[0];
           const nameParts = emailUsername.split(".");
           if (nameParts.length >= 2) {
             const firstName = nameParts[0];
             const lastName = nameParts.slice(1).join(" ");
             const fullName = `${firstName} ${lastName}`;
-            return { email, employee: await findUserByName(fullName) };
+            return {
+              email: normalizedEmail,
+              employee: await findUserByName(fullName),
+            };
           }
         }
-        return { email, employee };
+        return { email: normalizedEmail, employee };
       }
-      return { email, employee: null };
+      return { email: normalizedEmail, employee: null };
     });
 
     const emailResults = await Promise.all(emailPromises);
@@ -1163,8 +1263,38 @@ const bulkUploadTasks = async (req, res) => {
       return res.status(401).json({ message: "Not authenticated" });
     }
 
-    const decoded = decodeToken(token);
-    const assigned_by = decoded.userId;
+    let decoded = {};
+    try {
+      decoded = decodeToken(token) || {};
+    } catch (e) {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("[BulkUpload] Failed to decode token", e.message);
+      }
+    }
+
+    const authUser = req.user || {};
+    const assigned_by =
+      authUser.userId ??
+      authUser.id ??
+      decoded.userId ??
+      decoded.id ??
+      decoded.user?.userId ??
+      decoded.user?.id ??
+      null;
+
+    if (!assigned_by) {
+      console.warn("[BulkUpload] Missing assigned_by", {
+        decodedKeys: Object.keys(decoded || {}),
+        authUserKeys: Object.keys(authUser || {}),
+      });
+      return res.status(401).json({
+        message:
+          "Unable to determine the uploader. Please re-login and try again.",
+      });
+    }
+
+    const uploaderUser = await findUserById(assigned_by);
+    const uploaderEmailNormalized = normalizeEmailValue(uploaderUser?.email);
 
     // Process each row
     for (let i = 0; i < dataRows.length; i++) {
@@ -1257,36 +1387,66 @@ const bulkUploadTasks = async (req, res) => {
             break;
         }
       });
+      const rowDescriptor = {
+        row: i + 2,
+        title: taskData.title,
+        assigned_to: taskData.assigned_to,
+        due_date: taskData.due_date,
+      };
 
       // Validate required fields
       if (!taskData.title || !taskData.assigned_to || !taskData.due_date) {
-        errors.push(
-          `Row ${
-            i + 2
-          }: Missing required fields (Title, Assigned To, or Due Date)`
-        );
+        const message = `Row ${
+          i + 2
+        }: Missing required fields (Title, Assigned To, or Due Date)`;
+        errors.push(message);
         continue;
       }
 
       try {
         // Resolve employee using pre-validated data
         let employee = null;
+        if (typeof taskData.assigned_to === "string") {
+          if (taskData.assigned_to.includes("@")) {
+            const normalizedAssignee = normalizeEmailValue(
+              taskData.assigned_to
+            );
+            if (normalizedAssignee) {
+              if (
+                Object.prototype.hasOwnProperty.call(
+                  employeeValidation,
+                  normalizedAssignee
+                )
+              ) {
+                employee = employeeValidation[normalizedAssignee];
+              } else {
+                employee = await findUserByEmail(normalizedAssignee);
+                employeeValidation[normalizedAssignee] = employee;
+              }
+            }
+          }
+
+          if (!employee) {
+            employee = await findUserByName(taskData.assigned_to);
+          }
+        }
+
         if (
-          typeof taskData.assigned_to === "string" &&
-          taskData.assigned_to.includes("@")
+          !employee &&
+          uploaderUser &&
+          uploaderEmailNormalized &&
+          normalizeEmailValue(taskData.assigned_to) === uploaderEmailNormalized
         ) {
-          employee = employeeValidation[taskData.assigned_to.trim()];
-        } else {
-          employee = await findUserByName(taskData.assigned_to);
+          employee = uploaderUser;
         }
 
         if (!employee) {
-          errors.push(
-            `Row ${i + 2}: Assignee "${taskData.assigned_to}" not found`
-          );
+          const message = `Row ${i + 2}: Assignee "${
+            taskData.assigned_to
+          }" not found`;
+          errors.push(message);
           continue;
         }
-
         // Find department by name if provided
         let department_id = null;
         if (taskData.department) {
@@ -1311,11 +1471,10 @@ const bulkUploadTasks = async (req, res) => {
             throw new Error("Invalid date format");
           }
         } catch (dateError) {
-          errors.push(
-            `Row ${i + 2}: Invalid date format for due_date: "${
-              taskData.due_date
-            }"`
-          );
+          const message = `Row ${i + 2}: Invalid date format for due_date: "${
+            taskData.due_date
+          }"`;
+          errors.push(message);
           continue;
         }
 
@@ -1402,7 +1561,9 @@ const bulkUploadTasks = async (req, res) => {
 
         createdTasks.push({
           title: taskData.title,
-          employee: employee.FirstName + " " + employee.LastName,
+          employee: `${employee.first_name || ""} ${
+            employee.last_name || ""
+          }`.trim(),
           taskId: createdTaskId,
         });
       } catch (err) {

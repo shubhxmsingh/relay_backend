@@ -79,7 +79,9 @@ const getProjects = async (req, res) => {
         ...json,
         ownerName:
           json.creator &&
-          `${json.creator.first_name || ""} ${json.creator.last_name || ""}`.trim(),
+          `${json.creator.first_name || ""} ${
+            json.creator.last_name || ""
+          }`.trim(),
         isOwner: existing ? existing.isOwner : json.created_by === userId,
         membershipRole: existing
           ? existing.isOwner
@@ -181,12 +183,10 @@ const createProject = async (req, res) => {
     } catch (e) {
       console.warn("Notification (project_created) failed:", e.message);
     }
-    res
-      .status(201)
-      .json({
-        message: "Project created successfully",
-        project: createdProject,
-      });
+    res.status(201).json({
+      message: "Project created successfully",
+      project: createdProject,
+    });
   } catch (error) {
     console.error("Error creating project:", error);
     res.status(500).json({ error: "Internal server error" });

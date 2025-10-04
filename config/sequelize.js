@@ -1,7 +1,7 @@
 // Sequelize ORM setup for MSSQL (primary moving forward)
 const { Sequelize } = require("sequelize");
 const sequelize = new Sequelize(
-  process.env.DB_DATABASE || "VmartTaskboard",
+  process.env.DB_DATABASE || "RelayTaskboard",
   process.env.DB_USER || "sa",
   process.env.DB_PASSWORD || "YourPassword123",
   {

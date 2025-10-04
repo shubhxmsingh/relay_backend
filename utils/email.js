@@ -227,14 +227,14 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     groupMembers = "",
   } = taskDetails;
 
-  const fromName = sender.fromName || assignedBy || "Karma";
+  const fromName = sender.fromName || assignedBy || "RELAY";
   const fromEmail = process.env.GMAIL_USER; // must be authenticated account
   const replyTo = sender.fromEmail || undefined;
 
   const appUrl = process.env.FRONTEND_URL || "http://localhost:3000";
   const taskUrl = `${appUrl}/task`;
-  const companyName = process.env.COMPANY_NAME || "V-Mart";
-  const productName = process.env.PRODUCT_NAME || "Karma";
+  const companyName = process.env.COMPANY_NAME || "RELAY";
+  const productName = process.env.PRODUCT_NAME || "RELAY";
   const logoUrl = process.env.COMPANY_LOGO_URL || "";
   const logoPath = process.env.COMPANY_LOGO_PATH || "";
   const supportEmail = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER;
@@ -243,7 +243,7 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
 
   // Choose logo source: prefer CID if local file provided
   const useCid = !!logoPath;
-  const logoCid = useCid ? "vmartlogo@karma" : undefined;
+  const logoCid = useCid ? "relaylogo@relay" : undefined;
   const logoSrc = useCid ? `cid:${logoCid}` : logoUrl || "";
 
   const html = renderTaskAssignmentEmail({
@@ -278,7 +278,7 @@ async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
     attachments: useCid
       ? [
           {
-            filename: "vmart-logo.png",
+            filename: "relay.png",
             path: logoPath,
             cid: logoCid,
           },

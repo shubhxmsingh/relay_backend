@@ -220,8 +220,8 @@ class GoogleService {
                       taskData.status || "Pending"
                     }</p>
                     <br>
-                            <p>Please log in to your Karma platform to view and manage this task.</p>
-        <p>Best regards,<br>Karma Team</p>
+                            <p>Please log in to your RELAY platform to view and manage this task.</p>
+        <p>Best regards,<br>RELAY Team</p>
                 </div>
             `;
 

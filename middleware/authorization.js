@@ -64,14 +64,200 @@ exports.taskPermission = (action) => async (req, res, next) => {
       const assigneeId = normalizeId(body.assigned_to || body.assignedTo);
       const creatorId = normalizeId(body.created_by || body.createdBy);
 
-      const allowed =
-        scopes.global.create ||
-        (departmentId && scopes.department.create.has(departmentId)) ||
-        (projectId && scopes.project.create.has(projectId)) ||
-        (assigneeId && scopes.user.create.has(assigneeId)) ||
-        (creatorId && scopes.user.create.has(creatorId)) ||
-        (assigneeId && assigneeId === normalizedUserId) ||
-        (creatorId && creatorId === normalizedUserId);
+      let allowed = false;
+      let grantMeta = null;
+
+      const markGrant = (meta) => {
+        if (!allowed && meta) {
+          allowed = true;
+          grantMeta = meta;
+        }
+      };
+
+      markGrant(scopes.global.create ? { level: "global" } : null);
+
+      if (
+        !allowed &&
+        departmentId &&
+        scopes.department?.create?.has(departmentId)
+      ) {
+        markGrant({ level: "department", scopeMeta: { departmentId } });
+      }
+
+      if (!allowed && projectId && scopes.project?.create?.has(projectId)) {
+        markGrant({ level: "project", scopeMeta: { projectId } });
+      }
+
+      if (!allowed && assigneeId && scopes.user?.create?.has(assigneeId)) {
+        markGrant({
+          level: "user",
+          scopeMeta: { assigneeId },
+          relation: "assignee",
+        });
+      }
+
+      if (!allowed && creatorId && scopes.user?.create?.has(creatorId)) {
+        markGrant({
+          level: "user",
+          scopeMeta: { creatorId },
+          relation: "creator",
+        });
+      }
+
+      if (!allowed && assigneeId && assigneeId === normalizedUserId) {
+        markGrant({
+          level: "user",
+          scopeMeta: { assigneeId },
+          relation: "self",
+        });
+      }
+
+      if (!allowed && creatorId && creatorId === normalizedUserId) {
+        markGrant({
+          level: "user",
+          scopeMeta: { creatorId },
+          relation: "self",
+        });
+      }
+
+      if (!allowed && body.tasks) {
+        let tasksArray = [];
+        if (Array.isArray(body.tasks)) {
+          tasksArray = body.tasks;
+        } else if (typeof body.tasks === "string") {
+          try {
+            const parsed = JSON.parse(body.tasks);
+            if (Array.isArray(parsed)) tasksArray = parsed;
+          } catch (e) {
+            tasksArray = [];
+          }
+        }
+
+        if (tasksArray.length > 0) {
+          const candidateAssigneeIds = new Set();
+          const candidateDepartmentIds = new Set();
+          const candidateProjectIds = new Set();
+
+          await Promise.all(
+            tasksArray.map(async (task) => {
+              if (!task || typeof task !== "object") return;
+
+              const rawAssignee =
+                task.assigned_to_id ??
+                task.assigned_to ??
+                task.assignee_id ??
+                task.assigneeId;
+
+              if (rawAssignee) {
+                let resolvedId = null;
+                const rawAssigneeStr = String(rawAssignee).trim();
+                if (!rawAssigneeStr) {
+                  resolvedId = null;
+                } else if (/^[0-9]+$/.test(rawAssigneeStr)) {
+                  resolvedId = normalizeId(rawAssigneeStr);
+                } else if (rawAssigneeStr.includes("@")) {
+                  const user = await User.findOne({
+                    where: { email: rawAssigneeStr },
+                    attributes: ["id"],
+                  });
+                  if (user) resolvedId = normalizeId(user.id);
+                } else {
+                  const parts = rawAssigneeStr.split(/\s+/);
+                  if (parts.length) {
+                    const [first, ...rest] = parts;
+                    const last = rest.join(" ") || null;
+                    const where = last
+                      ? { first_name: first, last_name: last }
+                      : { first_name: first };
+                    const user = await User.findOne({
+                      where,
+                      attributes: ["id"],
+                    });
+                    if (user) resolvedId = normalizeId(user.id);
+                  }
+                }
+
+                if (resolvedId) {
+                  candidateAssigneeIds.add(resolvedId);
+                }
+              }
+
+              const rawDepartment =
+                task.department_id ?? task.departmentId ?? task.department;
+              if (rawDepartment) {
+                const rawDepartmentStr = String(rawDepartment).trim();
+                if (/^[0-9]+$/.test(rawDepartmentStr)) {
+                  candidateDepartmentIds.add(normalizeId(rawDepartmentStr));
+                }
+              }
+
+              const rawProject =
+                task.project_id ?? task.projectId ?? task.project;
+              if (rawProject) {
+                const rawProjectStr = String(rawProject).trim();
+                if (/^[0-9]+$/.test(rawProjectStr)) {
+                  candidateProjectIds.add(normalizeId(rawProjectStr));
+                }
+              }
+            })
+          );
+
+          const subordinateIds = await fetchSubordinateIds(userId);
+
+          const assigneeAllowed =
+            candidateAssigneeIds.size === 0 ||
+            [...candidateAssigneeIds].every(
+              (id) =>
+                scopes.user?.create?.has(id) ||
+                subordinateIds.has(id) ||
+                id === normalizedUserId
+            );
+
+          const departmentAllowed =
+            candidateDepartmentIds.size === 0 ||
+            [...candidateDepartmentIds].every((id) =>
+              scopes.department?.create?.has(id)
+            );
+
+          const projectAllowed =
+            candidateProjectIds.size === 0 ||
+            [...candidateProjectIds].every((id) =>
+              scopes.project?.create?.has(id)
+            );
+
+          if (assigneeAllowed && departmentAllowed && projectAllowed) {
+            markGrant({
+              level: "bulk-upload",
+              scopeMeta: {
+                assigneeIds: [...candidateAssigneeIds],
+                departmentIds: [...candidateDepartmentIds],
+                projectIds: [...candidateProjectIds],
+              },
+            });
+          }
+        }
+
+        if (
+          !allowed &&
+          !departmentId &&
+          !projectId &&
+          !assigneeId &&
+          !creatorId
+        ) {
+          const hasAnyScope =
+            scopes.global.create ||
+            (scopes.user?.create && scopes.user.create.size > 0) ||
+            (scopes.department?.create && scopes.department.create.size > 0) ||
+            (scopes.project?.create && scopes.project.create.size > 0);
+
+          if (hasAnyScope) {
+            markGrant({
+              level: "bulk-upload",
+              scopeMeta: { inferred: true },
+            });
+          }
+        }
+      }
 
       if (!allowed) {
         return res.status(403).json({ error: "Forbidden" });
@@ -79,12 +265,13 @@ exports.taskPermission = (action) => async (req, res, next) => {
 
       req.taskPermissionGrant = {
         action: actionKey,
-        level: scopes.global.create ? "global" : "scoped",
-        scopeMeta: {
+        level: grantMeta?.level || (scopes.global.create ? "global" : "scoped"),
+        scopeMeta: grantMeta?.scopeMeta || {
           departmentId,
           projectId,
           assigneeId,
         },
+        relation: grantMeta?.relation,
       };
       return next();
     }

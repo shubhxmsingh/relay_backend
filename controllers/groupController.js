@@ -13,7 +13,7 @@ const listGroups = async (req, res) => {
           as: "members",
           attributes: ["id", "first_name", "last_name", "email"],
         },
-      ],
+      ],   
       order: [["id", "DESC"]],
     });
 
@@ -160,7 +160,7 @@ const getGroupById = async (req, res) => {
     });
     if (!group) return res.status(404).json({ message: "Group not found" });
     const members = Array.isArray(group.members) ? group.members : [];
-    const mapped = {
+    const mapped = { 
       id: group.id,
       groupName: group.name,
       description: group.description,
@@ -185,7 +185,7 @@ const getGroupById = async (req, res) => {
 module.exports = {
   listGroups,
   createGroup,
-  updateGroup,
+  updateGroup,                                               
   deleteGroup,
   getGroupById,
 };

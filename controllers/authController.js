@@ -19,7 +19,6 @@ const JWT_SECRET = process.env.JWT_SECRET;
 // Domain allowlist for authentication
 const ALLOWED_DOMAINS = new Set([
   "limeroad.com",
-  "relay.com",
   "vmart.co.in",
   "vmartretail.com",
 ]);

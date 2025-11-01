@@ -329,26 +329,31 @@ const createTask = async (req, res) => {
           );
         }
 
-        // Sync to Google services asynchronously
+        // Sync to Google services asynchronously (non-blocking)
         GoogleService.syncTaskToGoogle(
           createdTask.id,
           createdTask,
           assignedUser.id
         )
           .then(async (syncResults) => {
-            if (syncResults.success) {
-              // Update task with Google sync status
-              await Task.updateGoogleSyncStatus(
-                createdTask.id,
-                true,
-                syncResults.googleTaskId,
-                syncResults.googleEventId
-              );
+            try {
+              if (syncResults && syncResults.success) {
+                // Update task with Google sync status
+                await Task.updateGoogleSyncStatus(
+                  createdTask.id,
+                  true,
+                  syncResults.googleTaskId,
+                  syncResults.googleEventId
+                );
+              }
+            } catch (updateError) {
+              console.error("Error updating Google sync status:", updateError.message);
             }
           })
           .catch((error) => {
+            // Don't block task creation - just log the error
             if (process.env.NODE_ENV !== "production") {
-              console.error("Error syncing task to Google:", error);
+              console.error("Error syncing task to Google:", error.message);
             }
           });
       }

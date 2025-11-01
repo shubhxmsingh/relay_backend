@@ -13,6 +13,7 @@ const Permission = require("./Permission");
 const Role = require("./Role");
 const TaskAction = require("./TaskAction");
 const TaskCollaborator = require("./TaskCollaborator");
+const YesNo = require("./YesNo");
 
 // Associations
 User.belongsTo(Department, { foreignKey: "department_id", as: "department" });
@@ -112,4 +113,5 @@ module.exports = {
   Role,
   TaskAction,
   TaskCollaborator,
+  YesNo,
 };

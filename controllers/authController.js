@@ -233,7 +233,7 @@ const loginUser = async (req, res) => {
       return res.status(403).json({ message: "Email domain is not allowed" });
     }
 
-    // Find user and include all required attributes
+    // Find user with designation and department details
     const user = await SUser.findOne({
       where: { email },
       attributes: [
@@ -244,8 +244,23 @@ const loginUser = async (req, res) => {
         "last_name",
         "employee_code",
         "department_id",
+        "designation_id",
         "contact_no",
         "location",
+      ],
+      include: [
+        {
+          model: SDesignation,
+          as: "designation",
+          attributes: ["name"],
+          required: false,
+        },
+        {
+          model: SDepartment,
+          as: "department",
+          attributes: ["name"],
+          required: false,
+        },
       ],
     });
     if (!user) return res.status(400).json({ message: "Invalid credentials" });
@@ -258,6 +273,10 @@ const loginUser = async (req, res) => {
       return res.status(500).json({ message: "Server configuration error" });
     }
 
+    // Get designation and department names from the associations
+    const designationName = user.designation ? user.designation.name : null;
+    const departmentName = user.department ? user.department.name : null;
+
     // Set token expiration based on remember me preference
     const tokenExpiry = remember ? "30d" : "1h"; // 30 days if remember me, 1 hour if not
 
@@ -269,6 +288,9 @@ const loginUser = async (req, res) => {
       LastName: user.last_name,
       EmpCode: user.employee_code,
       department_id: user.department_id,
+      DepartmentName: departmentName,
+      designation_id: user.designation_id,
+      DesignationName: designationName,
       ContactNo: user.contact_no,
       Location: user.location,
     };
@@ -291,6 +313,9 @@ const loginUser = async (req, res) => {
         LastName: user.last_name,
         EmpCode: user.employee_code,
         department_id: user.department_id,
+        DepartmentName: departmentName,
+        designation_id: user.designation_id,
+        DesignationName: designationName,
         ContactNo: user.contact_no,
         Location: user.location,
       },

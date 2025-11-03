@@ -9,7 +9,7 @@
   "production": {
     "username": "sa",
     "password": "vmart@123",
-    "database": "tasks_mgmt_dev",
+    "database": "tasks_mgmt_prod",
     "host": "localhost",
     "dialect": "mssql"
   }

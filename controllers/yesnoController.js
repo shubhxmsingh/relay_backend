@@ -1150,7 +1150,12 @@ exports.exportData = async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
-    XLSX.write(workbook, { type: 'stream', stream: res });
+    const buffer = XLSX.write(workbook, {
+      bookType: 'xlsx',
+      type: 'buffer',
+    });
+
+    res.status(200).send(buffer);
   } catch (error) {
     console.error('Error exporting data:', error.message);
     res.status(500).json({

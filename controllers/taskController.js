@@ -24,6 +24,92 @@ const UPLOADS_DIR = path.join(__dirname, "..", "uploads");
 const normalizeEmailValue = (value) =>
   typeof value === "string" ? value.trim().toLowerCase() : null;
 
+const splitAssignedValues = (value) => {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => splitAssignedValues(item)).filter(Boolean);
+  }
+
+  if (value === null || value === undefined) {
+    return [];
+  }
+
+  if (typeof value !== "string") {
+    const str = String(value).trim();
+    return str ? [str] : [];
+  }
+
+  return value
+    .split(/[,;\n]+/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+};
+
+const normalizeDateInput = (value) => {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  if (typeof value === "number") {
+    const millis = (value - 25569) * 86400 * 1000;
+    const excelDate = new Date(millis);
+    if (isNaN(excelDate.getTime())) {
+      return null;
+    }
+    return excelDate.toISOString().slice(0, 10);
+  }
+
+  if (value instanceof Date) {
+    if (isNaN(value.getTime())) {
+      return null;
+    }
+    return value.toISOString().slice(0, 10);
+  }
+
+  const str = String(value).trim();
+  if (!str) {
+    return null;
+  }
+
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    const [, yyyy, mm, dd] = isoMatch;
+    const paddedMm = mm.padStart(2, "0");
+    const paddedDd = dd.padStart(2, "0");
+    return `${yyyy}-${paddedMm}-${paddedDd}`;
+  }
+
+  const dayFirstMatch = str.match(/^([0-3]?\d)[-\/.]([0-1]?\d)[-\/.](\d{2,4})$/);
+  if (dayFirstMatch) {
+    let [, dd, mm, yy] = dayFirstMatch;
+    dd = dd.padStart(2, "0");
+    mm = mm.padStart(2, "0");
+    if (yy.length === 2) {
+      const numericYear = parseInt(yy, 10);
+      yy = numericYear >= 50 ? `19${yy}` : `20${yy}`;
+    }
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+
+  return null;
+};
+
+const formatISOToDDMMYYYY = (iso) => {
+  if (!iso || typeof iso !== "string") {
+    return null;
+  }
+  const parts = iso.split("-");
+  if (parts.length !== 3) {
+    return null;
+  }
+  const [yyyy, mm, dd] = parts;
+  return `${dd.padStart(2, "0")}-${mm.padStart(2, "0")}-${yyyy}`;
+};
+
 const deleteAttachmentFile = (fileName) => {
   if (!fileName) return;
   const safeName = path.basename(fileName);
@@ -1389,25 +1475,29 @@ const bulkUploadTasks = async (req, res) => {
       );
     }
 
-    const uniqueEmails = [
-      ...new Set(
-        dataRows
-          .map((row) => {
-            let candidate = null;
-            if (emailHeaderIndex >= 0) {
-              candidate = normalizeEmailValue(row[emailHeaderIndex]);
-            }
-            if (!candidate) {
-              const found = row.find(
-                (value) => typeof value === "string" && value.includes("@")
-              );
-              candidate = normalizeEmailValue(found);
-            }
-            return candidate;
-          })
-          .filter(Boolean)
-      ),
-    ];
+    const uniqueEmailSet = new Set();
+    dataRows.forEach((row) => {
+      let primaryValue = null;
+      if (emailHeaderIndex >= 0) {
+        primaryValue = row[emailHeaderIndex];
+      }
+
+      if (!primaryValue) {
+        const fallback = row.find(
+          (value) => typeof value === "string" && value.includes("@")
+        );
+        primaryValue = fallback;
+      }
+
+      splitAssignedValues(primaryValue).forEach((segment) => {
+        const normalized = normalizeEmailValue(segment);
+        if (normalized && normalized.includes("@")) {
+          uniqueEmailSet.add(normalized);
+        }
+      });
+    });
+
+    const uniqueEmails = [...uniqueEmailSet];
     // Batch validate all unique emails for better performance
     const emailPromises = uniqueEmails.map(async (normalizedEmail) => {
       if (normalizedEmail && normalizedEmail.includes("@")) {
@@ -1485,7 +1575,9 @@ const bulkUploadTasks = async (req, res) => {
         continue;
       }
 
-      const taskData = {};
+      const taskData = {
+        assigned_to_list: [],
+      };
 
       // Map headers to task fields (support email-based assignee)
       headers.forEach((header, colIndex) => {
@@ -1513,44 +1605,28 @@ const bulkUploadTasks = async (req, res) => {
           case "assigned_email":
           case "assignee_email":
           case "assigned_to":
+          case "assigned_to_emails":
           case "assignedto":
           case "employee":
           case "employee_name":
-            // Store into a unified field; can be email or name
-            taskData.assigned_to = value;
+            taskData.assigned_to_raw = value;
+            taskData.assigned_to_list = splitAssignedValues(value);
             break;
           case "target_date":
           case "targetdate":
           case "due_date":
           case "duedate":
-            // Accept DD-MM-YYYY, ISO, or Excel serial
-            const toISO = (val) => {
-              if (!val) return val;
-              if (typeof val === "number") {
-                const ms = (val - 25569) * 86400 * 1000;
-                const d = new Date(ms);
-                return isNaN(d.getTime()) ? val : d.toISOString().slice(0, 10);
-              }
-              const str = String(val).trim();
-              // DD-MM-YYYY -> YYYY-MM-DD
-              const m = str.match(/^([0-3]?\d)-([0-1]?\d)-(\d{4})$/);
-              if (m) {
-                const dd = m[1].padStart(2, "0");
-                const mm = m[2].padStart(2, "0");
-                const yyyy = m[3];
-                return `${yyyy}-${mm}-${dd}`;
-              }
-              // Fallback: try Date parsing
-              const d = new Date(str);
-              return isNaN(d.getTime()) ? str : d.toISOString().slice(0, 10);
-            };
-            taskData.due_date = toISO(value);
+            const normalized = normalizeDateInput(value);
+            taskData.due_date = normalized;
+            taskData.due_date_display = formatISOToDDMMYYYY(normalized);
             break;
           case "task_type":
           case "task type":
           case "tasktype":
           case "type":
+          case "priority":
             taskData.task_type = value;
+            taskData.priority = value;
             break;
           case "project":
             taskData.project = value;
@@ -1570,12 +1646,19 @@ const bulkUploadTasks = async (req, res) => {
       const rowDescriptor = {
         row: i + 2,
         title: taskData.title,
-        assigned_to: taskData.assigned_to,
-        due_date: taskData.due_date,
+        assigned_to: Array.isArray(taskData.assigned_to_list)
+          ? taskData.assigned_to_list.join(", ")
+          : taskData.assigned_to_raw,
+        due_date: taskData.due_date_display || taskData.due_date,
       };
 
       // Validate required fields
-      if (!taskData.title || !taskData.assigned_to || !taskData.due_date) {
+      if (
+        !taskData.title ||
+        !taskData.assigned_to_list ||
+        taskData.assigned_to_list.length === 0 ||
+        !taskData.due_date
+      ) {
         const message = `Row ${
           i + 2
         }: Missing required fields (Title, Assigned To, or Due Date)`;
@@ -1584,13 +1667,19 @@ const bulkUploadTasks = async (req, res) => {
       }
 
       try {
-        // Resolve employee using pre-validated data
-        let employee = null;
-        if (typeof taskData.assigned_to === "string") {
-          if (taskData.assigned_to.includes("@")) {
-            const normalizedAssignee = normalizeEmailValue(
-              taskData.assigned_to
-            );
+        const assigneeSegments = taskData.assigned_to_list || [];
+        const rowErrors = [];
+        const resolvedAssignees = [];
+
+        for (const segment of assigneeSegments) {
+          if (!segment) {
+            continue;
+          }
+
+          let employee = null;
+
+          if (segment.includes("@")) {
+            const normalizedAssignee = normalizeEmailValue(segment);
             if (normalizedAssignee) {
               if (
                 Object.prototype.hasOwnProperty.call(
@@ -1607,24 +1696,42 @@ const bulkUploadTasks = async (req, res) => {
           }
 
           if (!employee) {
-            employee = await findUserByName(taskData.assigned_to);
+            employee = await findUserByName(segment);
           }
+
+          if (
+            !employee &&
+            uploaderUser &&
+            uploaderEmailNormalized &&
+            normalizeEmailValue(segment) === uploaderEmailNormalized
+          ) {
+            employee = uploaderUser;
+          }
+
+          if (!employee) {
+            rowErrors.push(
+              `Row ${i + 2}: Assignee "${segment}" not found`
+            );
+            continue;
+          }
+
+          if (resolvedAssignees.some((item) => item.employee.id === employee.id)) {
+            continue;
+          }
+
+          resolvedAssignees.push({ employee, raw: segment });
         }
 
-        if (
-          !employee &&
-          uploaderUser &&
-          uploaderEmailNormalized &&
-          normalizeEmailValue(taskData.assigned_to) === uploaderEmailNormalized
-        ) {
-          employee = uploaderUser;
+        if (rowErrors.length > 0) {
+          errors.push(...rowErrors);
         }
 
-        if (!employee) {
-          const message = `Row ${i + 2}: Assignee "${
-            taskData.assigned_to
-          }" not found`;
-          errors.push(message);
+        if (resolvedAssignees.length === 0) {
+          if (rowErrors.length === 0) {
+            errors.push(
+              `Row ${i + 2}: No valid assignees found. Please provide at least one valid email or employee name.`
+            );
+          }
           continue;
         }
         // Find department by name if provided
@@ -1658,94 +1765,89 @@ const bulkUploadTasks = async (req, res) => {
           continue;
         }
 
-        // Create task
-        const taskToCreate = {
-          title: taskData.title,
-          description: taskData.description || "",
-          status: taskData.status || "Pending",
-          due_date: dueDate,
-          assigned_by: assigned_by,
-          assigned_to: employee.id,
-          department_id: department_id,
-          kpi: taskData.kpi || "",
-          priority: taskData.priority || taskData.TaskType || "",
-          project_id: project_id,
-          file_attachment: null,
-        };
+        const priorityValue = taskData.priority || taskData.task_type || "";
 
-        const createdTaskId = await Task.create(taskToCreate);
-        const createdTask = await Task.getTaskById(createdTaskId);
+        for (const { employee, raw } of resolvedAssignees) {
+          const taskToCreate = {
+            title: taskData.title,
+            description: taskData.description || "",
+            status: taskData.status || "Pending",
+            due_date: dueDate,
+            assigned_by: assigned_by,
+            assigned_to: employee.id,
+            department_id: department_id,
+            kpi: taskData.kpi || "",
+            priority: priorityValue,
+            project_id: project_id,
+            file_attachment: null,
+          };
 
-        if (createdTask) {
-          // Send assignment email asynchronously (don't wait)
-          if (employee.email) {
-            const mailDetails = {
-              taskName: createdTask.title,
-              targetDate: createdTask.due_date
-                ? new Date(createdTask.due_date).toLocaleDateString()
-                : "-",
-              assignedBy: `${decoded.FirstName || decoded.first_name || ""} ${
-                decoded.LastName || decoded.last_name || ""
-              }`.trim(),
-              assignedDate: createdTask.created_at
-                ? new Date(createdTask.created_at).toLocaleDateString()
-                : new Date().toLocaleDateString(),
-              employeeName: `${
-                employee.first_name || employee.FirstName || ""
-              } ${employee.last_name || employee.LastName || ""}`.trim(),
-              taskSummary: createdTask.description || "",
-              priority:
-                createdTask.priority ||
-                taskData.priority ||
-                taskData.TaskType ||
-                null,
-            };
-            // Send email asynchronously without waiting
-            sendTaskAssignmentEmail(employee.email, mailDetails, {
-              fromName: `${decoded.FirstName || decoded.first_name || ""} ${
-                decoded.LastName || decoded.last_name || ""
-              }`.trim(),
-              fromEmail: decoded.email,
-            }).catch(() => {}); // Ignore email errors
+          const createdTaskId = await Task.create(taskToCreate);
+          const createdTask = await Task.getTaskById(createdTaskId);
+
+          if (createdTask) {
+            if (employee.email) {
+              const mailDetails = {
+                taskName: createdTask.title,
+                targetDate: createdTask.due_date
+                  ? new Date(createdTask.due_date).toLocaleDateString()
+                  : "-",
+                assignedBy: `${decoded.FirstName || decoded.first_name || ""} ${
+                  decoded.LastName || decoded.last_name || ""
+                }`.trim(),
+                assignedDate: createdTask.created_at
+                  ? new Date(createdTask.created_at).toLocaleDateString()
+                  : new Date().toLocaleDateString(),
+                employeeName: `${
+                  employee.first_name || employee.FirstName || ""
+                } ${employee.last_name || employee.LastName || ""}`.trim(),
+                taskSummary: createdTask.description || "",
+                priority: createdTask.priority || priorityValue || null,
+              };
+              sendTaskAssignmentEmail(employee.email, mailDetails, {
+                fromName: `${decoded.FirstName || decoded.first_name || ""} ${
+                  decoded.LastName || decoded.last_name || ""
+                }`.trim(),
+                fromEmail: decoded.email,
+              }).catch(() => {});
+            }
+
+            GoogleService.syncTaskToGoogle(
+              createdTask.id,
+              createdTask,
+              employee.id
+            )
+              .then(async (syncResults) => {
+                if (syncResults.success) {
+                  await Task.updateGoogleSyncStatus(
+                    createdTask.id,
+                    true,
+                    syncResults.googleTaskId,
+                    syncResults.googleEventId
+                  );
+                }
+              })
+              .catch((error) => {
+                if (
+                  error.message &&
+                  error.message.includes("Google authentication expired")
+                ) {
+                  console.warn(
+                    `Google sync skipped for task ${createdTask.id} - authentication expired`
+                  );
+                }
+              });
           }
 
-          // Sync to Google services asynchronously (don't wait)
-          GoogleService.syncTaskToGoogle(
-            createdTask.id,
-            createdTask,
-            employee.id
-          )
-            .then(async (syncResults) => {
-              if (syncResults.success) {
-                await Task.updateGoogleSyncStatus(
-                  createdTask.id,
-                  true,
-                  syncResults.googleTaskId,
-                  syncResults.googleEventId
-                );
-              }
-            })
-            .catch((error) => {
-              // Only log warnings for authentication issues, ignore other errors
-              if (
-                error.message &&
-                error.message.includes("Google authentication expired")
-              ) {
-                console.warn(
-                  `Google sync skipped for task ${createdTask.id} - authentication expired`
-                );
-              }
-              // Don't log other Google sync errors to avoid spam
-            });
+          createdTasks.push({
+            title: taskData.title,
+            employee: `${employee.first_name || ""} ${
+              employee.last_name || ""
+            }`.trim(),
+            assigneeInput: raw,
+            taskId: createdTaskId,
+          });
         }
-
-        createdTasks.push({
-          title: taskData.title,
-          employee: `${employee.first_name || ""} ${
-            employee.last_name || ""
-          }`.trim(),
-          taskId: createdTaskId,
-        });
       } catch (err) {
         errors.push(`Row ${i + 2}: ${err.message}`);
       }
@@ -1780,9 +1882,17 @@ const bulkUploadTasks = async (req, res) => {
             : 0,
       },
     });
+
+    if (req.file && req.file.path) {
+      fs.unlink(req.file.path, () => {});
+    }
   } catch (err) {
     console.error("Bulk upload error:", err);
     res.status(500).json({ message: "Server error during bulk upload" });
+
+    if (req.file && req.file.path) {
+      fs.unlink(req.file.path, () => {});
+    }
   }
 };
 

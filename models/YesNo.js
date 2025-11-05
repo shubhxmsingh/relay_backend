@@ -7,6 +7,11 @@ const YesNo = sequelize.define('YesNo', {
     primaryKey: true,
     autoIncrement: true,
   },
+  userId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    comment: 'Owner of this Yes/No entry',
+  },
   name: {
     type: DataTypes.STRING,
     allowNull: false,
@@ -146,6 +151,7 @@ const YesNo = sequelize.define('YesNo', {
   tableName: 'YesNo',
   timestamps: true,
   comment: 'Yes/No Planning and Execution Records',
+  indexes: [{ fields: ['userId'] }],
 });
 
 module.exports = YesNo;

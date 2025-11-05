@@ -17,6 +17,19 @@ const FREQUENCY_MAP = {
   o: 'Once',
 };
 
+function resolveUserId(req) {
+  const user = req.user || {};
+  return (
+    user.id ||
+    user.userId ||
+    user.user_id ||
+    user.userID ||
+    user.sub ||
+    user.uid ||
+    null
+  );
+}
+
 function normalizeFrequencyKey(frequency) {
   if (!frequency || typeof frequency !== 'string') {
     return null;
@@ -85,6 +98,10 @@ function getNextOccurrenceDate(currentDate, frequency) {
 // Helper function: Create next recurring occurrence
 async function createNextRecurrence(yesno) {
   try {
+    if (!yesno.userId) {
+      return null;
+    }
+
     const canonicalFrequency = canonicalizeFrequency(yesno.frequency);
     if (!canonicalFrequency) {
       return null;
@@ -122,6 +139,7 @@ async function createNextRecurrence(yesno) {
     }
 
     const nextOccurrence = await YesNo.create({
+      userId: yesno.userId,
       name: yesno.name,
       type: yesno.type,
       location: yesno.location,
@@ -240,6 +258,9 @@ async function ensureRecurringOccurrences() {
       }
 
       const template = sorted[0].item;
+      if (!template.userId) {
+        continue;
+      }
       const frequency = canonicalizeFrequency(template.frequency);
       if (!frequency || !isRecurringFrequency(frequency)) {
         continue;
@@ -294,6 +315,7 @@ async function ensureRecurringOccurrences() {
           }
 
           const newEntry = await YesNo.create({
+            userId: template.userId,
             name: template.name,
             type: template.type,
             location: template.location,
@@ -324,6 +346,7 @@ async function ensureRecurringOccurrences() {
         }
 
         const nextCursor = getNextOccurrenceDate(cursor, frequency);
+
         if (!nextCursor) {
           break;
         }
@@ -485,9 +508,18 @@ const MOCK_YESNO_DATA = [
 // Get all Yes/No items
 exports.list = async (req, res) => {
   try {
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
     await ensureRecurringOccurrences();
 
     const yesnoList = await YesNo.findAll({
+      where: { userId },
       order: [
         ['occurrenceDate', 'DESC'],
         ['createdAt', 'DESC'],
@@ -505,35 +537,43 @@ exports.list = async (req, res) => {
     res.status(200).json({
       success: true,
       message: 'Yes/No list fetched successfully (offline mode)',
-      data: MOCK_YESNO_DATA,
+      data: [],
     });
   }
 };
 
 // Create a new Yes/No item
 exports.create = async (req, res) => {
+  const {
+    name,
+    type,
+    location,
+    department,
+    kra,
+    description,
+    budgetQty,
+    frequency,
+    occurrenceDate,
+    recurrenceGroupId,
+  } = req.body || {};
+
+  const userId = resolveUserId(req);
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unable to resolve user from token',
+    });
+  }
+
+  // Validation
+  if (!name || !type || !location || !department || !frequency) {
+    return res.status(400).json({
+      success: false,
+      message: 'Missing required fields: name, type, location, department, frequency',
+    });
+  }
+
   try {
-    const {
-      name,
-      type,
-      location,
-      department,
-      kra,
-      description,
-      budgetQty,
-      frequency,
-      occurrenceDate,
-      recurrenceGroupId,
-    } = req.body;
-
-    // Validation
-    if (!name || !type || !location || !department || !frequency) {
-      return res.status(400).json({
-        success: false,
-        message: 'Missing required fields: name, type, location, department, frequency',
-      });
-    }
-
     const canonicalFrequency = canonicalizeFrequency(frequency);
     if (!canonicalFrequency) {
       return res.status(400).json({
@@ -549,6 +589,7 @@ exports.create = async (req, res) => {
     const recurrenceGroupValue = canonicalFrequency === 'Once' ? null : (recurrenceGroupId || uuidv4());
 
     const yesno = await YesNo.create({
+      userId,
       name,
       type,
       location,
@@ -575,6 +616,7 @@ exports.create = async (req, res) => {
       message: 'Yes/No created successfully (offline mode)',
       data: {
         id: Math.floor(Math.random() * 10000),
+        userId,
         name,
         type,
         location,
@@ -594,7 +636,15 @@ exports.create = async (req, res) => {
 exports.getById = async (req, res) => {
   try {
     const { id } = req.params;
-    const yesno = await YesNo.findByPk(id);
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
+    const yesno = await YesNo.findOne({ where: { id, userId } });
 
     if (!yesno) {
       return res.status(404).json({
@@ -631,7 +681,15 @@ exports.getById = async (req, res) => {
 exports.update = async (req, res) => {
   try {
     const { id } = req.params;
-    const yesno = await YesNo.findByPk(id);
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
+    const yesno = await YesNo.findOne({ where: { id, userId } });
     
     if (!yesno) {
       return res.status(404).json({
@@ -670,7 +728,15 @@ exports.savePlanning = async (req, res) => {
       });
     }
 
-    const yesno = await YesNo.findByPk(id);
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
+    const yesno = await YesNo.findOne({ where: { id, userId } });
     if (!yesno) {
       return res.status(404).json({
         success: false,
@@ -714,7 +780,15 @@ exports.saveExecution = async (req, res) => {
       noStatus,
     } = req.body;
 
-    const yesno = await YesNo.findByPk(id);
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
+    const yesno = await YesNo.findOne({ where: { id, userId } });
     if (!yesno) {
       return res.status(404).json({
         success: false,
@@ -764,7 +838,15 @@ exports.saveExecution = async (req, res) => {
 exports.delete = async (req, res) => {
   try {
     const { id } = req.params;
-    const yesno = await YesNo.findByPk(id);
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
+    const yesno = await YesNo.findOne({ where: { id, userId } });
 
     if (!yesno) {
       return res.status(404).json({
@@ -792,6 +874,14 @@ exports.delete = async (req, res) => {
 // Bulk Upload Yes/No items from Excel
 exports.bulkUpload = async (req, res) => {
   try {
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
+
     if (!req.file) {
       return res.status(400).json({
         success: false,
@@ -857,6 +947,7 @@ exports.bulkUpload = async (req, res) => {
 
         // Create Yes/No item
         const yesno = await YesNo.create({
+          userId,
           name: row.name,
           type: row.type,
           location: row.location,
@@ -874,6 +965,7 @@ exports.bulkUpload = async (req, res) => {
           rowNumber,
           id: yesno.id,
           name: yesno.name,
+          userId,
         });
       } catch (rowError) {
         errors.push({
@@ -971,7 +1063,13 @@ exports.exportData = async (req, res) => {
     const XLSX = require('xlsx');
     
     // Fetch all Yes/No items for the current user
-    const userId = req.user.id;
+    const userId = resolveUserId(req);
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unable to resolve user from token',
+      });
+    }
     const yesnoItems = await YesNo.findAll({
       where: { userId },
       order: [['createdAt', 'DESC']],

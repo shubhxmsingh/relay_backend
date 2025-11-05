@@ -44,10 +44,50 @@ const splitAssignedValues = (value) => {
     .filter(Boolean);
 };
 
+const normalizeHeaderKey = (header) => {
+  if (header === null || header === undefined) {
+    return "";
+  }
+
+  return String(header)
+    .toLowerCase()
+    .replace(/\(.*?\)/g, " ")
+    .replace(/[^a-z0-9@]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .replace(/_+/g, "_");
+};
+
 const normalizeDateInput = (value) => {
   if (value === null || value === undefined || value === "") {
     return null;
   }
+
+  const toIsoDate = (yyyy, mm, dd) => {
+    const yearNum = parseInt(yyyy, 10);
+    const monthNum = parseInt(mm, 10);
+    const dayNum = parseInt(dd, 10);
+
+    if (!Number.isFinite(yearNum) || yearNum <= 0) {
+      return null;
+    }
+    if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) {
+      return null;
+    }
+    if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > 31) {
+      return null;
+    }
+
+    const candidate = new Date(Date.UTC(yearNum, monthNum - 1, dayNum));
+    if (
+      candidate.getUTCFullYear() !== yearNum ||
+      candidate.getUTCMonth() !== monthNum - 1 ||
+      candidate.getUTCDate() !== dayNum
+    ) {
+      return null;
+    }
+
+    return `${String(yearNum).padStart(4, "0")}-${String(monthNum).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+  };
 
   if (typeof value === "number") {
     const millis = (value - 25569) * 86400 * 1000;
@@ -65,32 +105,248 @@ const normalizeDateInput = (value) => {
     return value.toISOString().slice(0, 10);
   }
 
-  const str = String(value).trim();
+  let str = String(value).trim();
   if (!str) {
     return null;
   }
 
-  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  str = str.replace(/\u00A0/g, " ");
+  let dateOnly = str
+    .replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/i, "")
+    .replace(/\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?$/i, "")
+    .replace(/\s+\d{1,2}\s*(?:AM|PM)$/i, "")
+    .replace(/\s+(GMT|UTC).*/i, "")
+    .replace(/\s*\(.*\)$/, "")
+    .trim();
+
+  if (!dateOnly) {
+    return null;
+  }
+
+  const isoMatch = dateOnly.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
   if (isoMatch) {
     const [, yyyy, mm, dd] = isoMatch;
-    const paddedMm = mm.padStart(2, "0");
-    const paddedDd = dd.padStart(2, "0");
-    return `${yyyy}-${paddedMm}-${paddedDd}`;
+    return toIsoDate(yyyy, mm, dd);
   }
 
-  const dayFirstMatch = str.match(/^([0-3]?\d)[-\/.]([0-1]?\d)[-\/.](\d{2,4})$/);
+  const monthMap = {
+    jan: "01",
+    january: "01",
+    feb: "02",
+    february: "02",
+    mar: "03",
+    march: "03",
+    apr: "04",
+    april: "04",
+    may: "05",
+    jun: "06",
+    june: "06",
+    jul: "07",
+    july: "07",
+    aug: "08",
+    august: "08",
+    sep: "09",
+    sept: "09",
+    september: "09",
+    oct: "10",
+    october: "10",
+    nov: "11",
+    november: "11",
+    dec: "12",
+    december: "12",
+  };
+
+  const stripOrdinals = (input) =>
+    input.replace(/(\d)(st|nd|rd|th)\b/gi, "$1");
+
+  const ensureYear = (yy) => {
+    const trimmed = String(yy).trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (/^\d{4}$/.test(trimmed)) {
+      return trimmed;
+    }
+    if (/^\d{3}$/.test(trimmed)) {
+      return String(parseInt(trimmed, 10)).padStart(4, "0");
+    }
+    if (/^\d{1,2}$/.test(trimmed)) {
+      const numericYear = parseInt(trimmed, 10);
+      if (!Number.isFinite(numericYear)) {
+        return null;
+      }
+      if (numericYear >= 50) {
+        return `19${trimmed.padStart(2, "0")}`;
+      }
+      return `20${trimmed.padStart(2, "0")}`;
+    }
+    return null;
+  };
+
+  const parseMatchedDate = (matchObj) => {
+    const groups = matchObj.groups || {};
+    let { year, month, day } = groups;
+    if (!year || !day) {
+      return null;
+    }
+    year = ensureYear(year);
+    if (!year) {
+      return null;
+    }
+    if (month && isNaN(Number(month))) {
+      const mKey = month.toLowerCase();
+      month = monthMap[mKey];
+    }
+    if (!month) {
+      return null;
+    }
+    return toIsoDate(year, month, day);
+  };
+
+  let textNormalized = stripOrdinals(dateOnly)
+    .replace(/,/g, " ")
+    .replace(/[-/.]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (textNormalized) {
+    const dayNames = new Set([
+      "mon",
+      "monday",
+      "tue",
+      "tues",
+      "tuesday",
+      "wed",
+      "weds",
+      "wednesday",
+      "thu",
+      "thur",
+      "thurs",
+      "thursday",
+      "fri",
+      "friday",
+      "sat",
+      "saturday",
+      "sun",
+      "sunday",
+    ]);
+    const tokens = textNormalized.split(" ");
+    if (tokens.length > 1 && dayNames.has(tokens[0].toLowerCase())) {
+      textNormalized = tokens.slice(1).join(" ");
+    }
+  }
+
+  if (textNormalized) {
+    const dayMonthYear = textNormalized.match(
+      /^(?<day>[0-3]?\d)\s*(?<month>[A-Za-z]+)\s*(?<year>\d{2,4})$/
+    );
+    if (dayMonthYear) {
+      const iso = parseMatchedDate(dayMonthYear);
+      if (iso) {
+        return iso;
+      }
+    }
+
+    const monthDayYear = textNormalized.match(
+      /^(?<month>[A-Za-z]+)\s*(?<day>[0-3]?\d)\s*(?<year>\d{2,4})$/
+    );
+    if (monthDayYear) {
+      const iso = parseMatchedDate(monthDayYear);
+      if (iso) {
+        return iso;
+      }
+    }
+
+    const yearMonthDay = textNormalized.match(
+      /^(?<year>\d{4})\s*(?<month>[A-Za-z]+)\s*(?<day>[0-3]?\d)$/
+    );
+    if (yearMonthDay) {
+      const iso = parseMatchedDate(yearMonthDay);
+      if (iso) {
+        return iso;
+      }
+    }
+  }
+
+  const dayFirstMatch = dateOnly.match(
+    /^([0-3]?\d)[-/.]([0-1]?\d)[-/.](\d{2,4})$/
+  );
   if (dayFirstMatch) {
     let [, dd, mm, yy] = dayFirstMatch;
-    dd = dd.padStart(2, "0");
-    mm = mm.padStart(2, "0");
-    if (yy.length === 2) {
-      const numericYear = parseInt(yy, 10);
-      yy = numericYear >= 50 ? `19${yy}` : `20${yy}`;
+    const year = ensureYear(yy);
+    if (year) {
+      const iso = toIsoDate(year, mm, dd);
+      if (iso) {
+        return iso;
+      }
     }
-    return `${yy}-${mm}-${dd}`;
   }
 
-  const parsed = new Date(str);
+  const monthFirstMatch = dateOnly.match(
+    /^(\d{1,2})[-/.]([0-3]?\d)[-/.](\d{2,4})$/
+  );
+  if (monthFirstMatch) {
+    let [, mm, dd, yy] = monthFirstMatch;
+    const year = ensureYear(yy);
+    if (year) {
+      const iso = toIsoDate(year, mm, dd);
+      if (iso) {
+        return iso;
+      }
+    }
+  }
+
+  const spacedParts = textNormalized ? textNormalized.split(" ") : [];
+  if (spacedParts.length === 3) {
+    const [part1, part2, part3] = spacedParts;
+    if (/^\d{4}$/.test(part1) && /^\d{1,2}$/.test(part2) && /^\d{1,2}$/.test(part3)) {
+      const iso = toIsoDate(part1, part2, part3);
+      if (iso) {
+        return iso;
+      }
+    }
+
+    if (/^\d{1,2}$/.test(part1) && /^\d{1,2}$/.test(part2) && /^\d{2,4}$/.test(part3)) {
+      const yearCandidate = ensureYear(part3);
+      if (yearCandidate) {
+        const isoDayFirst = toIsoDate(yearCandidate, part2, part1);
+        if (isoDayFirst) {
+          return isoDayFirst;
+        }
+        const isoMonthFirst = toIsoDate(yearCandidate, part1, part2);
+        if (isoMonthFirst) {
+          return isoMonthFirst;
+        }
+      }
+    }
+  }
+
+  const compactYearFirst = dateOnly.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (compactYearFirst) {
+    const [, yyyy, mm, dd] = compactYearFirst;
+    const iso = toIsoDate(yyyy, mm, dd);
+    if (iso) {
+      return iso;
+    }
+  }
+
+  const compactDayFirst = dateOnly.match(/^([0-3]?\d)([0-1]?\d)(\d{2,4})$/);
+  if (compactDayFirst) {
+    let [, dd, mm, yy] = compactDayFirst;
+    const year = ensureYear(yy);
+    if (year) {
+      const isoDayFirst = toIsoDate(year, mm, dd);
+      if (isoDayFirst) {
+        return isoDayFirst;
+      }
+      const isoMonthFirst = toIsoDate(year, dd, mm);
+      if (isoMonthFirst) {
+        return isoMonthFirst;
+      }
+    }
+  }
+
+  const parsed = new Date(dateOnly);
   if (!isNaN(parsed.getTime())) {
     return parsed.toISOString().slice(0, 10);
   }
@@ -1582,19 +1838,11 @@ const bulkUploadTasks = async (req, res) => {
       // Map headers to task fields (support email-based assignee)
       headers.forEach((header, colIndex) => {
         let value = row[colIndex] || "";
-        const cleanHeader = header
-          ? header.toString().trim().toLowerCase()
-          : "";
-        // Normalize header: remove parentheses and unify underscores
-        const headerKey = cleanHeader
-          .replace(/\(.*?\)/g, "")
-          .replace(/\s+/g, " ")
-          .replace(/[\s]+/g, "_")
-          .trim();
+        const headerKey = normalizeHeaderKey(header);
 
         switch (headerKey) {
           case "title":
-          case "task name":
+          case "task_name":
           case "taskname":
             taskData.title = value;
             break;
@@ -1607,6 +1855,8 @@ const bulkUploadTasks = async (req, res) => {
           case "assigned_to":
           case "assigned_to_emails":
           case "assignedto":
+          case "assigned_to_email":
+          case "assigned_to_emails_comma_separated":
           case "employee":
           case "employee_name":
             taskData.assigned_to_raw = value;
@@ -1614,6 +1864,9 @@ const bulkUploadTasks = async (req, res) => {
             break;
           case "target_date":
           case "targetdate":
+          case "targetdate":
+          case "target_completion_date":
+          case "target_date_dd_mm_yyyy":
           case "due_date":
           case "duedate":
             const normalized = normalizeDateInput(value);
@@ -1621,7 +1874,6 @@ const bulkUploadTasks = async (req, res) => {
             taskData.due_date_display = formatISOToDDMMYYYY(normalized);
             break;
           case "task_type":
-          case "task type":
           case "tasktype":
           case "type":
           case "priority":
@@ -1767,6 +2019,40 @@ const bulkUploadTasks = async (req, res) => {
 
         const priorityValue = taskData.priority || taskData.task_type || "";
 
+        let groupIdForRow = null;
+        if (resolvedAssignees.length > 1) {
+          try {
+            const baseName = String(taskData.title || "Bulk Task")
+              .trim()
+              .replace(/\s+/g, " ");
+            const suffix = `${Date.now()}_${i + 2}`;
+            const combined = `${baseName || "Bulk Task"}_${suffix}`;
+            const groupName = combined.slice(0, 95);
+
+            const newGroup = await SGroup.create({
+              name: groupName,
+              description: `Auto-created for bulk upload row ${i + 2}`,
+              created_by: assigned_by,
+            });
+
+            const memberIds = resolvedAssignees
+              .map(({ employee }) => employee?.id)
+              .filter(Boolean);
+            if (memberIds.length > 0) {
+              await newGroup.setMembers(memberIds);
+            }
+
+            groupIdForRow = newGroup.id;
+          } catch (groupError) {
+            const message = `Row ${
+              i + 2
+            }: Failed to create group for multi-assignee task - ${
+              groupError.message
+            }`;
+            errors.push(message);
+          }
+        }
+
         for (const { employee, raw } of resolvedAssignees) {
           const taskToCreate = {
             title: taskData.title,
@@ -1780,6 +2066,7 @@ const bulkUploadTasks = async (req, res) => {
             priority: priorityValue,
             project_id: project_id,
             file_attachment: null,
+            group_id: groupIdForRow,
           };
 
           const createdTaskId = await Task.create(taskToCreate);

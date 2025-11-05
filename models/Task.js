@@ -65,6 +65,14 @@ const Task = sequelize.define('Task', {
     type: DataTypes.STRING(60),
     allowNull: true,
   },
+  group_id: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'groups', key: 'id' },
+    onUpdate: 'CASCADE',
+    onDelete: 'SET NULL',
+    comment: 'Group ID if this task is assigned to multiple users',
+  },
 }, {
   tableName: 'tasks',
   timestamps: true,
@@ -76,6 +84,7 @@ const Task = sequelize.define('Task', {
     { fields: ['assigned_by', 'status'] },
     { fields: ['project_id'] },
     { fields: ['due_date'] },
+    { fields: ['group_id'] },
   ],
 });
 module.exports = Task;

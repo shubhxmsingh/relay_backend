@@ -76,6 +76,49 @@ const Notifications = {
   },
 };
 
+const buildUserDisplayName = (user) => {
+  if (!user) {
+    return null;
+  }
+  const first = user.first_name || user.FirstName || "";
+  const last = user.last_name || user.LastName || "";
+  const display = [first, last].filter(Boolean).join(" ").trim();
+  return display || null;
+};
+
+const mapTimelineEvents = (taskData) => {
+  const assignerName = buildUserDisplayName(taskData.givenBy) || "System";
+  const baseEvent = {
+    id: `assigned-${taskData.id}`,
+    status: "Assigned",
+    remark: null,
+    createdAt: taskData.created_at,
+    createdBy: assignerName,
+  };
+
+  const rawActions = Array.isArray(taskData.actions) ? taskData.actions : [];
+  const sortedActions = rawActions
+    .slice()
+    .sort((a, b) => {
+      const aDate = new Date(a.created_at || a.createdAt || 0);
+      const bDate = new Date(b.created_at || b.createdAt || 0);
+      return aDate - bDate;
+    });
+
+  const actionEvents = sortedActions.map((action) => ({
+    id: action.id,
+    status: action.action,
+    remark: action.remarks || null,
+    createdAt: action.created_at || action.createdAt || null,
+    createdBy:
+      buildUserDisplayName(action.user) ||
+      buildUserDisplayName(taskData.assignee) ||
+      assignerName,
+  }));
+
+  return [baseEvent, ...actionEvents];
+};
+
 // Backward-compat shim to reuse existing function names via Sequelize
 const Task = {
   async create(data) {
@@ -160,6 +203,7 @@ const createTask = async (req, res) => {
     due_date,
     created_by, // legacy name; mapped to assigned_by
     assigned_to,
+    assignees, // New: array of user IDs for multi-user assignment
     department_id,
     kpi,
     priority,
@@ -174,9 +218,68 @@ const createTask = async (req, res) => {
     let assignedUsers = [];
     let isGroupAssignment = false;
     let groupData = null; // Initialize groupData variable
+    let autoCreatedGroupId = null; // Track auto-created group
 
-    // Check if this is a group assignment
-    if (group_id) {
+    // Parse assignees if it's a JSON string (from FormData)
+    let parsedAssignees = [];
+    if (assignees) {
+      try {
+        parsedAssignees =
+          typeof assignees === "string" ? JSON.parse(assignees) : assignees;
+        if (!Array.isArray(parsedAssignees)) {
+          parsedAssignees = [];
+        }
+      } catch (e) {
+        parsedAssignees = [];
+      }
+    }
+
+    // Check if this is a multi-user assignment (auto-create group)
+    if (parsedAssignees.length > 1) {
+      // Multiple users provided - auto-create a group
+      isGroupAssignment = true;
+      const groupName = `${title}_group`;
+      
+      // Create the group
+      try {
+        const newGroup = await SGroup.create({
+          name: groupName,
+          description: `Auto-created group for task "${title}"`,
+          created_by: created_by || req.user?.userId || null,
+        });
+        
+        autoCreatedGroupId = newGroup.id;
+
+        // Add all assignees to the group
+        const usersToAdd = [];
+        for (const userId of parsedAssignees) {
+          const user = await findUserById(userId);
+          if (user) {
+            usersToAdd.push(user);
+          }
+        }
+
+        if (usersToAdd.length > 0) {
+          await newGroup.setMembers(usersToAdd);
+          assignedUsers = usersToAdd;
+          groupData = {
+            id: newGroup.id,
+            name: newGroup.name,
+            members: usersToAdd.map((m) => m.toJSON()),
+          };
+        } else {
+          return res
+            .status(400)
+            .json({ error: "No valid users found for group assignment" });
+        }
+      } catch (err) {
+        console.error("Error creating auto-group:", err);
+        return res
+          .status(500)
+          .json({ error: "Failed to create group for multi-user assignment" });
+      }
+    } else if (group_id) {
+      // Existing group assignment
       isGroupAssignment = true;
       // Fetch group with members via Sequelize
       const group = await SGroup.findByPk(group_id, {
@@ -203,7 +306,10 @@ const createTask = async (req, res) => {
     } else {
       return res
         .status(400)
-        .json({ error: "Either assigned_to or group_id must be provided" });
+        .json({
+          error:
+            "Either assigned_to, assignees array, or group_id must be provided",
+        });
     }
 
     const createdTasks = [];
@@ -227,6 +333,7 @@ const createTask = async (req, res) => {
         priority,
         project_id: project_id || null,
         file_attachment: uploadedFileName,
+        group_id: autoCreatedGroupId || group_id || null, // Link to group
       };
 
       // Create task in database
@@ -368,6 +475,8 @@ const createTask = async (req, res) => {
       createdTasks: createdTasks.length,
       isGroupAssignment,
       groupName: isGroupAssignment && groupData ? groupData.name : undefined,
+      groupId: autoCreatedGroupId || group_id || undefined, // Include group ID
+      autoCreatedGroup: !!autoCreatedGroupId, // Flag to indicate auto-creation
     };
 
     if (uploadedFileName) {
@@ -738,15 +847,82 @@ const getTaskById = async (req, res) => {
       return res.status(404).json({ error: "Task not found" });
     }
 
-    // Format actions
     const taskJson = task.toJSON();
-    const actions = (taskJson.actions || []).map((a) => ({
-      id: a.id,
-      status: a.action,
-      remark: a.remarks,
-      createdAt: a.created_at,
-      createdBy: a.user ? `${a.user.first_name} ${a.user.last_name}` : "System",
-    }));
+
+    let siblingRecords = [];
+    if (taskJson.group_id) {
+      siblingRecords = await STask.findAll({
+        where: { group_id: taskJson.group_id },
+        include: [
+          {
+            model: STaskAction,
+            as: "actions",
+            include: [
+              {
+                model: SUser,
+                as: "user",
+                attributes: ["id", "first_name", "last_name"],
+              },
+            ],
+          },
+          {
+            model: SUser,
+            as: "assignee",
+            attributes: ["id", "first_name", "last_name", "email"],
+          },
+          {
+            model: SUser,
+            as: "givenBy",
+            attributes: ["id", "first_name", "last_name", "email"],
+          },
+        ],
+        order: [["created_at", "ASC"]],
+      });
+    }
+
+    const siblingPlain = siblingRecords
+      .filter((row) => String(row.id) !== String(taskJson.id))
+      .map((row) => row.toJSON());
+
+    const combinedTasks = [taskJson, ...siblingPlain];
+
+    const assignees = combinedTasks
+      .map((entry) => {
+        const timeline = mapTimelineEvents(entry);
+        return {
+          taskId: entry.id,
+          userId: entry.assigned_to,
+          name: buildUserDisplayName(entry.assignee) || "Unassigned",
+          email: entry.assignee?.email || null,
+          status: entry.status,
+          dueDate: entry.due_date,
+          createdAt: entry.created_at,
+          groupId: entry.group_id || null,
+          isCurrent: String(entry.id) === String(taskJson.id),
+          timeline,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isCurrent && !b.isCurrent) return -1;
+        if (!a.isCurrent && b.isCurrent) return 1;
+        return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+      });
+
+    const actions = (taskJson.actions || [])
+      .slice()
+      .sort((a, b) => {
+        const aDate = new Date(a.created_at || 0);
+        const bDate = new Date(b.created_at || 0);
+        return aDate - bDate;
+      })
+      .map((a) => ({
+        id: a.id,
+        status: a.action,
+        remark: a.remarks,
+        createdAt: a.created_at,
+        createdBy: buildUserDisplayName(a.user) || "System",
+      }));
+
     const assigneeFirst = taskJson.assignee?.first_name || null;
     const assigneeLast = taskJson.assignee?.last_name || null;
     const givenByFirst = taskJson.givenBy?.first_name || null;
@@ -755,12 +931,11 @@ const getTaskById = async (req, res) => {
     res.json({
       ...taskJson,
       actions,
+      assignees,
       assignee_email: taskJson.assignee?.email || null,
-      assignee_name:
-        [assigneeFirst, assigneeLast].filter(Boolean).join(" ") || null,
+      assignee_name: buildUserDisplayName(taskJson.assignee),
       given_by_email: taskJson.givenBy?.email || null,
-      given_by_name:
-        [givenByFirst, givenByLast].filter(Boolean).join(" ") || null,
+      given_by_name: buildUserDisplayName(taskJson.givenBy),
       FirstName: assigneeFirst,
       LastName: assigneeLast,
       GivenByFirstName: givenByFirst,

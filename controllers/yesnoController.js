@@ -1,11 +1,65 @@
 const { YesNo } = require('../models');
 const { v4: uuidv4 } = require('uuid');
+const { Op } = require('sequelize');
+
+const FREQUENCY_MAP = {
+  daily: 'Daily',
+  d: 'Daily',
+  weekly: 'Weekly',
+  w: 'Weekly',
+  monthly: 'Monthly',
+  m: 'Monthly',
+  quarterly: 'Quarterly',
+  q: 'Quarterly',
+  yearly: 'Yearly',
+  y: 'Yearly',
+  once: 'Once',
+  o: 'Once',
+};
+
+function normalizeFrequencyKey(frequency) {
+  if (!frequency || typeof frequency !== 'string') {
+    return null;
+  }
+  return frequency.trim().toLowerCase();
+}
+
+function canonicalizeFrequency(frequency) {
+  const key = normalizeFrequencyKey(frequency);
+  if (!key) {
+    return null;
+  }
+  return FREQUENCY_MAP[key] || null;
+}
+
+function isRecurringFrequency(frequency) {
+  const key = normalizeFrequencyKey(frequency);
+  if (!key) {
+    return false;
+  }
+  return key !== 'once' && key !== 'o';
+}
 
 // Helper function: Calculate next occurrence date based on frequency
+function startOfDay(date) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function datesEqual(a, b) {
+  return startOfDay(a).getTime() === startOfDay(b).getTime();
+}
+
 function getNextOccurrenceDate(currentDate, frequency) {
-  const next = new Date(currentDate);
-  
-  switch (frequency) {
+  const canonicalFrequency = canonicalizeFrequency(frequency);
+  if (!canonicalFrequency) {
+    return null;
+  }
+
+  const next = startOfDay(currentDate);
+
+  switch (canonicalFrequency) {
     case 'Daily':
       next.setDate(next.getDate() + 1);
       break;
@@ -24,17 +78,47 @@ function getNextOccurrenceDate(currentDate, frequency) {
     default:
       return null;
   }
-  
-  return next;
+
+  return startOfDay(next);
 }
 
 // Helper function: Create next recurring occurrence
 async function createNextRecurrence(yesno) {
   try {
-    const nextDate = getNextOccurrenceDate(yesno.executionDate || new Date(), yesno.frequency);
+    const canonicalFrequency = canonicalizeFrequency(yesno.frequency);
+    if (!canonicalFrequency) {
+      return null;
+    }
+
+    if (yesno.frequency !== canonicalFrequency) {
+      try {
+        await yesno.update({ frequency: canonicalFrequency });
+        yesno.frequency = canonicalFrequency;
+      } catch (updateFreqErr) {
+        console.warn('Failed to normalize frequency on Yes/No item:', updateFreqErr.message);
+      }
+    }
+
+    const nextDate = getNextOccurrenceDate(
+      yesno.executionDate || yesno.occurrenceDate || new Date(),
+      canonicalFrequency
+    );
     
     if (!nextDate) {
       return null;
+    }
+
+    let recurrenceGroupId = yesno.recurrenceGroupId;
+    if (!recurrenceGroupId) {
+      recurrenceGroupId = uuidv4();
+      try {
+        await yesno.update({ recurrenceGroupId });
+      } catch (updateErr) {
+        console.warn(
+          'Failed to persist recurrenceGroupId on source Yes/No item:',
+          updateErr.message
+        );
+      }
     }
 
     const nextOccurrence = await YesNo.create({
@@ -45,10 +129,10 @@ async function createNextRecurrence(yesno) {
       kra: yesno.kra,
       description: yesno.description,
       budgetQty: yesno.budgetQty,
-      frequency: yesno.frequency,
-      recurrenceGroupId: yesno.recurrenceGroupId || yesno.id, // Use original id as group id
+      frequency: canonicalFrequency,
+      recurrenceGroupId,
       occurrenceDate: nextDate,
-      isRecurring: true,
+      isRecurring: isRecurringFrequency(canonicalFrequency),
       planningStatus: 'pending', // Reset to pending for next cycle
       executionStatus: 'pending',
       // Times reset to null for re-planning
@@ -69,6 +153,185 @@ async function createNextRecurrence(yesno) {
   } catch (error) {
     console.error('Error creating next recurrence:', error.message);
     return null;
+  }
+}
+
+async function ensureRecurringOccurrences() {
+  try {
+    const recurringItems = await YesNo.findAll({
+      where: {
+        frequency: {
+          [Op.ne]: null,
+        },
+      },
+      order: [['createdAt', 'ASC']],
+    });
+
+    if (!recurringItems.length) {
+      return;
+    }
+
+    const groups = new Map();
+
+    for (const item of recurringItems) {
+      let groupId = item.recurrenceGroupId;
+      const normalizedOccurrence = item.occurrenceDate
+        ? startOfDay(item.occurrenceDate)
+        : startOfDay(item.createdAt || new Date());
+
+      const canonicalFrequency = canonicalizeFrequency(item.frequency);
+      if (!canonicalFrequency) {
+        continue;
+      }
+
+      if (item.frequency !== canonicalFrequency || item.isRecurring !== isRecurringFrequency(canonicalFrequency)) {
+        try {
+          await item.update({
+            frequency: canonicalFrequency,
+            isRecurring: isRecurringFrequency(canonicalFrequency),
+          });
+          item.frequency = canonicalFrequency;
+          item.isRecurring = isRecurringFrequency(canonicalFrequency);
+        } catch (freqUpdateErr) {
+          console.warn('Failed to normalize frequency on Yes/No row:', freqUpdateErr.message);
+        }
+      }
+
+      if (!groupId) {
+        groupId = uuidv4();
+        await item.update({
+          recurrenceGroupId: groupId,
+          occurrenceDate: normalizedOccurrence,
+        });
+        item.recurrenceGroupId = groupId;
+      } else if (
+        !item.occurrenceDate ||
+        startOfDay(item.occurrenceDate).getTime() !== normalizedOccurrence.getTime()
+      ) {
+        await item.update({ occurrenceDate: normalizedOccurrence });
+      }
+
+      if (!groups.has(groupId)) {
+        groups.set(groupId, []);
+      }
+      item.occurrenceDate = normalizedOccurrence;
+      groups.get(groupId).push(item);
+    }
+
+    const today = startOfDay(new Date());
+
+    for (const [groupId, items] of groups.entries()) {
+      const sorted = items
+        .map((item) => {
+          const baseOccDate = item.occurrenceDate || item.executionDate || item.createdAt;
+          return {
+            item,
+            occurrenceDate: baseOccDate ? startOfDay(baseOccDate) : null,
+          };
+        })
+        .sort((a, b) => {
+          if (!a.occurrenceDate) return 1;
+          if (!b.occurrenceDate) return -1;
+          return a.occurrenceDate.getTime() - b.occurrenceDate.getTime();
+        });
+
+      if (!sorted.length) {
+        continue;
+      }
+
+      const template = sorted[0].item;
+      const frequency = canonicalizeFrequency(template.frequency);
+      if (!frequency || !isRecurringFrequency(frequency)) {
+        continue;
+      }
+
+      const recurrenceGroupKey = template.recurrenceGroupId;
+      if (!recurrenceGroupKey) {
+        continue;
+      }
+
+      const existingDates = new Set(
+        sorted
+          .filter((entry) => entry.occurrenceDate)
+          .map((entry) => entry.occurrenceDate.getTime())
+      );
+
+      const latestOccurrence = sorted
+        .map((entry) => entry.occurrenceDate)
+        .filter(Boolean)
+        .reduce(
+          (latest, current) =>
+            !latest || current.getTime() > latest.getTime() ? current : latest,
+          null
+        );
+
+      let cursor;
+
+      if (latestOccurrence) {
+        // If we already have today's row, nothing to do for this group
+        if (datesEqual(latestOccurrence, today)) {
+          continue;
+        }
+        cursor = getNextOccurrenceDate(latestOccurrence, frequency);
+      } else {
+        cursor = startOfDay(template.occurrenceDate || template.createdAt || today);
+      }
+
+      while (cursor && cursor <= today) {
+        const key = cursor.getTime();
+        if (!existingDates.has(key)) {
+          const alreadyExists = await YesNo.findOne({
+            where: {
+              recurrenceGroupId: recurrenceGroupKey,
+              occurrenceDate: cursor,
+            },
+          });
+
+          if (alreadyExists) {
+            existingDates.add(key);
+            cursor = getNextOccurrenceDate(cursor, frequency);
+            continue;
+          }
+
+          const newEntry = await YesNo.create({
+            name: template.name,
+            type: template.type,
+            location: template.location,
+            department: template.department,
+            kra: template.kra,
+            description: template.description,
+            budgetQty: template.budgetQty,
+            frequency,
+            recurrenceGroupId: recurrenceGroupKey,
+            occurrenceDate: new Date(cursor),
+            isRecurring: isRecurringFrequency(frequency),
+            planningStatus: 'pending',
+            executionStatus: 'pending',
+            plannedFromTime: null,
+            plannedToTime: null,
+            actualSubject: null,
+            actualFromTime: null,
+            actualToTime: null,
+            plannedQty: null,
+            actualQty: null,
+            qtyDifference: null,
+            marks: null,
+            yesStatus: null,
+            noStatus: null,
+          });
+
+          existingDates.add(key);
+        }
+
+        const nextCursor = getNextOccurrenceDate(cursor, frequency);
+        if (!nextCursor) {
+          break;
+        }
+        cursor = nextCursor;
+      }
+    }
+  } catch (error) {
+    console.error('Error ensuring recurring Yes/No occurrences:', error.message);
   }
 }
 
@@ -222,7 +485,14 @@ const MOCK_YESNO_DATA = [
 // Get all Yes/No items
 exports.list = async (req, res) => {
   try {
-    const yesnoList = await YesNo.findAll();
+    await ensureRecurringOccurrences();
+
+    const yesnoList = await YesNo.findAll({
+      order: [
+        ['occurrenceDate', 'DESC'],
+        ['createdAt', 'DESC'],
+      ],
+    });
     
     res.status(200).json({
       success: true,
@@ -243,7 +513,18 @@ exports.list = async (req, res) => {
 // Create a new Yes/No item
 exports.create = async (req, res) => {
   try {
-    const { name, type, location, department, kra, description, budgetQty, frequency } = req.body;
+    const {
+      name,
+      type,
+      location,
+      department,
+      kra,
+      description,
+      budgetQty,
+      frequency,
+      occurrenceDate,
+      recurrenceGroupId,
+    } = req.body;
 
     // Validation
     if (!name || !type || !location || !department || !frequency) {
@@ -253,6 +534,20 @@ exports.create = async (req, res) => {
       });
     }
 
+    const canonicalFrequency = canonicalizeFrequency(frequency);
+    if (!canonicalFrequency) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid frequency value: ${frequency}`,
+      });
+    }
+
+    const normalizedOccurrence = occurrenceDate
+      ? startOfDay(occurrenceDate)
+      : startOfDay(new Date());
+
+    const recurrenceGroupValue = canonicalFrequency === 'Once' ? null : (recurrenceGroupId || uuidv4());
+
     const yesno = await YesNo.create({
       name,
       type,
@@ -261,7 +556,10 @@ exports.create = async (req, res) => {
       kra,
       description,
       budgetQty,
-      frequency,
+      frequency: canonicalFrequency,
+      occurrenceDate: normalizedOccurrence,
+      recurrenceGroupId: recurrenceGroupValue,
+      isRecurring: isRecurringFrequency(canonicalFrequency),
     });
 
     res.status(201).json({
@@ -442,7 +740,7 @@ exports.saveExecution = async (req, res) => {
 
     // Auto-create next occurrence if recurring
     let nextOccurrence = null;
-    if (yesno.frequency && yesno.frequency !== 'Once') {
+    if (isRecurringFrequency(yesno.frequency)) {
       nextOccurrence = await createNextRecurrence(yesno);
     }
 
@@ -530,14 +828,31 @@ exports.bulkUpload = async (req, res) => {
           continue;
         }
 
-        // Validate frequency
-        const validFrequencies = ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Yearly', 'Once'];
-        if (!validFrequencies.includes(row.frequency)) {
+        const canonicalFrequency = canonicalizeFrequency(row.frequency);
+        if (!canonicalFrequency) {
           errors.push({
             row: rowNumber,
-            error: `Invalid frequency: ${row.frequency}. Must be one of: ${validFrequencies.join(', ')}`,
+            error: `Invalid frequency: ${row.frequency}. Must be one of Daily, Weekly, Monthly, Quarterly, Yearly, Once`,
           });
           continue;
+        }
+
+        const recurrenceGroupValue = isRecurringFrequency(canonicalFrequency)
+          ? row.recurrenceGroupId || uuidv4()
+          : null;
+
+        let occurrenceDateValue;
+        if (row.occurrenceDate instanceof Date) {
+          occurrenceDateValue = row.occurrenceDate;
+        } else if (typeof row.occurrenceDate === 'number' && Number.isFinite(row.occurrenceDate)) {
+          // Excel serial date handling
+          occurrenceDateValue = new Date(Math.round((row.occurrenceDate - 25569) * 864e5));
+        } else if (typeof row.occurrenceDate === 'string') {
+          occurrenceDateValue = new Date(row.occurrenceDate);
+        }
+
+        if (!occurrenceDateValue || Number.isNaN(occurrenceDateValue.getTime())) {
+          occurrenceDateValue = new Date();
         }
 
         // Create Yes/No item
@@ -549,10 +864,10 @@ exports.bulkUpload = async (req, res) => {
           kra: row.kra || null,
           description: row.description || null,
           budgetQty: row.budgetQty ? parseFloat(row.budgetQty) : null,
-          frequency: row.frequency,
-          recurrenceGroupId: row.recurrenceGroupId || uuidv4(),
-          occurrenceDate: row.occurrenceDate ? new Date(row.occurrenceDate) : new Date(),
-          isRecurring: row.frequency !== 'Once',
+          frequency: canonicalFrequency,
+          recurrenceGroupId: recurrenceGroupValue,
+          occurrenceDate: startOfDay(occurrenceDateValue),
+          isRecurring: isRecurringFrequency(canonicalFrequency),
         });
 
         createdItems.push({

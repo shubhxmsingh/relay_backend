@@ -13,6 +13,7 @@ if (process.env.NODE_ENV === "development") {
 
 const app = require("./app");
 const sequelize = require("./config/sequelize");
+const { resolveSyncOptions } = require("./utils/syncOptions");
 require("./models"); // ensure all models are registered before syncing
 
 // Attempt to connect to the database with retries so transient issues do not crash the server.
@@ -20,20 +21,12 @@ async function connectDatabaseWithRetry(maxRetries, initialDelayMs) {
   let attempt = 0;
   let delay = initialDelayMs;
 
-  const syncForce = String(process.env.DB_SYNC_FORCE || "").toLowerCase() === "true";
-  const syncAlterEnv = process.env.DB_SYNC_ALTER;
-  const syncAlterDefault = false; // default: create missing tables, but do not auto-alter schema
-  const syncAlter = syncForce
-    ? false
-    : syncAlterEnv === undefined
-    ? syncAlterDefault
-    : String(syncAlterEnv).toLowerCase() === "true";
-
-  const syncOptions = {
-    force: syncForce,
-    alter: syncAlter,
-    logging: false,
-  };
+  const syncOptions = resolveSyncOptions();
+  if (attempt === 0) {
+    console.log(
+      `DB sync configuration => force: ${syncOptions.force}, alter: ${syncOptions.alter}`
+    );
+  }
 
   while (attempt <= maxRetries) {
     try {

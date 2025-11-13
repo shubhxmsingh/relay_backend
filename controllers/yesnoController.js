@@ -2,6 +2,45 @@ const { YesNo } = require('../models');
 const { v4: uuidv4 } = require('uuid');
 const { Op } = require('sequelize');
 
+let isArchivedColumnEnsured = false;
+
+const DEFAULT_CHECKLIST_TYPE = 'Checklist';
+const DEFAULT_CHECKLIST_LOCATION = 'HEAD OFFICE';
+
+const activeChecklistClause = [
+  { isArchived: { [Op.is]: null } },
+  { isArchived: { [Op.eq]: false } },
+];
+
+async function ensureIsArchivedColumn() {
+  if (isArchivedColumnEnsured) {
+    return true;
+  }
+
+  try {
+    const queryInterface = YesNo.sequelize.getQueryInterface();
+    const tableNameInfo = YesNo.getTableName();
+    const tableName = typeof tableNameInfo === 'string' ? tableNameInfo : tableNameInfo.tableName;
+
+    const definition = await queryInterface.describeTable(tableName);
+
+    if (!definition.isArchived) {
+      await queryInterface.addColumn(tableName, 'isArchived', {
+        type: YesNo.sequelize.Sequelize.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+        comment: 'Soft delete flag to hide Daily Checklist items while keeping history',
+      });
+    }
+
+    isArchivedColumnEnsured = true;
+    return true;
+  } catch (error) {
+    console.error('Failed to ensure isArchived column on Yes/No table:', error.message);
+    return false;
+  }
+}
+
 const FREQUENCY_MAP = {
   daily: 'Daily',
   d: 'Daily',
@@ -176,6 +215,12 @@ async function createNextRecurrence(yesno) {
 
 async function ensureRecurringOccurrences() {
   try {
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      console.warn('Skipping recurring occurrence enforcement because isArchived column is unavailable.');
+      return;
+    }
+
     const recurringItems = await YesNo.findAll({
       where: {
         frequency: {
@@ -202,14 +247,23 @@ async function ensureRecurringOccurrences() {
         continue;
       }
 
-      if (item.frequency !== canonicalFrequency || item.isRecurring !== isRecurringFrequency(canonicalFrequency)) {
+      const expectedRecurring = isRecurringFrequency(canonicalFrequency);
+
+      if (
+        item.frequency !== canonicalFrequency ||
+        item.isRecurring !== expectedRecurring ||
+        !item.occurrenceDate ||
+        startOfDay(item.occurrenceDate).getTime() !== normalizedOccurrence.getTime()
+      ) {
         try {
           await item.update({
             frequency: canonicalFrequency,
-            isRecurring: isRecurringFrequency(canonicalFrequency),
+            isRecurring: expectedRecurring,
+            occurrenceDate: normalizedOccurrence,
           });
           item.frequency = canonicalFrequency;
-          item.isRecurring = isRecurringFrequency(canonicalFrequency);
+          item.isRecurring = expectedRecurring;
+          item.occurrenceDate = normalizedOccurrence;
         } catch (freqUpdateErr) {
           console.warn('Failed to normalize frequency on Yes/No row:', freqUpdateErr.message);
         }
@@ -217,29 +271,41 @@ async function ensureRecurringOccurrences() {
 
       if (!groupId) {
         groupId = uuidv4();
-        await item.update({
-          recurrenceGroupId: groupId,
-          occurrenceDate: normalizedOccurrence,
-        });
+        try {
+          await item.update({ recurrenceGroupId: groupId });
+        } catch (updateErr) {
+          console.warn('Failed to persist recurrenceGroupId on Yes/No item:', updateErr.message);
+        }
         item.recurrenceGroupId = groupId;
-      } else if (
-        !item.occurrenceDate ||
-        startOfDay(item.occurrenceDate).getTime() !== normalizedOccurrence.getTime()
-      ) {
-        await item.update({ occurrenceDate: normalizedOccurrence });
       }
 
       if (!groups.has(groupId)) {
-        groups.set(groupId, []);
+        groups.set(groupId, { active: [], archivedDates: new Set() });
       }
+
+      const bucket = groups.get(groupId);
+
+      if (item.isArchived) {
+        if (normalizedOccurrence) {
+          bucket.archivedDates.add(normalizedOccurrence.getTime());
+        }
+        continue;
+      }
+
       item.occurrenceDate = normalizedOccurrence;
-      groups.get(groupId).push(item);
+      bucket.active.push(item);
     }
 
     const today = startOfDay(new Date());
 
-    for (const [groupId, items] of groups.entries()) {
-      const sorted = items
+    for (const [groupId, groupData] of groups.entries()) {
+      const { active, archivedDates } = groupData;
+
+      if (!active.length) {
+        continue;
+      }
+
+      const sorted = active
         .map((item) => {
           const baseOccDate = item.occurrenceDate || item.executionDate || item.createdAt;
           return {
@@ -252,10 +318,6 @@ async function ensureRecurringOccurrences() {
           if (!b.occurrenceDate) return -1;
           return a.occurrenceDate.getTime() - b.occurrenceDate.getTime();
         });
-
-      if (!sorted.length) {
-        continue;
-      }
 
       const template = sorted[0].item;
       if (!template.userId) {
@@ -289,7 +351,6 @@ async function ensureRecurringOccurrences() {
       let cursor;
 
       if (latestOccurrence) {
-        // If we already have today's row, nothing to do for this group
         if (datesEqual(latestOccurrence, today)) {
           continue;
         }
@@ -300,50 +361,61 @@ async function ensureRecurringOccurrences() {
 
       while (cursor && cursor <= today) {
         const key = cursor.getTime();
-        if (!existingDates.has(key)) {
-          const alreadyExists = await YesNo.findOne({
-            where: {
-              recurrenceGroupId: recurrenceGroupKey,
-              occurrenceDate: cursor,
-            },
-          });
 
-          if (alreadyExists) {
-            existingDates.add(key);
-            cursor = getNextOccurrenceDate(cursor, frequency);
-            continue;
-          }
-
-          const newEntry = await YesNo.create({
-            userId: template.userId,
-            name: template.name,
-            type: template.type,
-            location: template.location,
-            department: template.department,
-            kra: template.kra,
-            description: template.description,
-            budgetQty: template.budgetQty,
-            frequency,
-            recurrenceGroupId: recurrenceGroupKey,
-            occurrenceDate: new Date(cursor),
-            isRecurring: isRecurringFrequency(frequency),
-            planningStatus: 'pending',
-            executionStatus: 'pending',
-            plannedFromTime: null,
-            plannedToTime: null,
-            actualSubject: null,
-            actualFromTime: null,
-            actualToTime: null,
-            plannedQty: null,
-            actualQty: null,
-            qtyDifference: null,
-            marks: null,
-            yesStatus: null,
-            noStatus: null,
-          });
-
-          existingDates.add(key);
+        if (existingDates.has(key)) {
+          cursor = getNextOccurrenceDate(cursor, frequency);
+          continue;
         }
+
+        if (archivedDates.has(key)) {
+          existingDates.add(key);
+          cursor = getNextOccurrenceDate(cursor, frequency);
+          continue;
+        }
+
+        const alreadyExists = await YesNo.findOne({
+          where: {
+            recurrenceGroupId: recurrenceGroupKey,
+            occurrenceDate: cursor,
+          },
+        });
+
+        if (alreadyExists) {
+          existingDates.add(key);
+          cursor = getNextOccurrenceDate(cursor, frequency);
+          continue;
+        }
+
+        await YesNo.create({
+          userId: template.userId,
+          name: template.name,
+          type: template.type,
+          location: template.location,
+          department: template.department,
+          kra: template.kra,
+          description: template.description,
+          budgetQty: template.budgetQty,
+          frequency,
+          recurrenceGroupId: recurrenceGroupKey,
+          occurrenceDate: new Date(cursor),
+          isRecurring: isRecurringFrequency(frequency),
+          isArchived: false,
+          planningStatus: 'pending',
+          executionStatus: 'pending',
+          plannedFromTime: null,
+          plannedToTime: null,
+          actualSubject: null,
+          actualFromTime: null,
+          actualToTime: null,
+          plannedQty: null,
+          actualQty: null,
+          qtyDifference: null,
+          marks: null,
+          yesStatus: null,
+          noStatus: null,
+        });
+
+        existingDates.add(key);
 
         const nextCursor = getNextOccurrenceDate(cursor, frequency);
 
@@ -516,10 +588,18 @@ exports.list = async (req, res) => {
       });
     }
 
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
+
     await ensureRecurringOccurrences();
 
     const yesnoList = await YesNo.findAll({
-      where: { userId },
+      where: {
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
       order: [
         ['occurrenceDate', 'DESC'],
         ['createdAt', 'DESC'],
@@ -565,11 +645,19 @@ exports.create = async (req, res) => {
     });
   }
 
+  const hasArchiveColumn = await ensureIsArchivedColumn();
+  if (!hasArchiveColumn) {
+    return res.status(500).json({
+      success: false,
+      message: 'Database schema missing isArchived column. Please run the latest migrations.',
+    });
+  }
+
   // Validation
-  if (!name || !type || !location || !department || !frequency) {
+  if (!name || !department || !frequency) {
     return res.status(400).json({
       success: false,
-      message: 'Missing required fields: name, type, location, department, frequency',
+      message: 'Missing required fields: name, department, frequency',
     });
   }
 
@@ -588,11 +676,14 @@ exports.create = async (req, res) => {
 
     const recurrenceGroupValue = canonicalFrequency === 'Once' ? null : (recurrenceGroupId || uuidv4());
 
+    const effectiveType = (typeof type === 'string' && type.trim()) || DEFAULT_CHECKLIST_TYPE;
+    const effectiveLocation = (typeof location === 'string' && location.trim()) || DEFAULT_CHECKLIST_LOCATION;
+
     const yesno = await YesNo.create({
       userId,
       name,
-      type,
-      location,
+      type: effectiveType,
+      location: effectiveLocation,
       department,
       kra,
       description,
@@ -618,8 +709,8 @@ exports.create = async (req, res) => {
         id: Math.floor(Math.random() * 10000),
         userId,
         name,
-        type,
-        location,
+  type: effectiveType,
+  location: effectiveLocation,
         department,
         kra,
         description,
@@ -644,7 +735,18 @@ exports.getById = async (req, res) => {
       });
     }
 
-    const yesno = await YesNo.findOne({ where: { id, userId } });
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
+
+    const yesno = await YesNo.findOne({
+      where: {
+        id,
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
+    });
 
     if (!yesno) {
       return res.status(404).json({
@@ -689,7 +791,18 @@ exports.update = async (req, res) => {
       });
     }
 
-    const yesno = await YesNo.findOne({ where: { id, userId } });
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
+
+    const yesno = await YesNo.findOne({
+      where: {
+        id,
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
+    });
     
     if (!yesno) {
       return res.status(404).json({
@@ -736,7 +849,18 @@ exports.savePlanning = async (req, res) => {
       });
     }
 
-    const yesno = await YesNo.findOne({ where: { id, userId } });
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
+
+    const yesno = await YesNo.findOne({
+      where: {
+        id,
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
+    });
     if (!yesno) {
       return res.status(404).json({
         success: false,
@@ -788,7 +912,18 @@ exports.saveExecution = async (req, res) => {
       });
     }
 
-    const yesno = await YesNo.findOne({ where: { id, userId } });
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
+
+    const yesno = await YesNo.findOne({
+      where: {
+        id,
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
+    });
     if (!yesno) {
       return res.status(404).json({
         success: false,
@@ -846,7 +981,18 @@ exports.delete = async (req, res) => {
       });
     }
 
-    const yesno = await YesNo.findOne({ where: { id, userId } });
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
+
+    const yesno = await YesNo.findOne({
+      where: {
+        id,
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
+    });
 
     if (!yesno) {
       return res.status(404).json({
@@ -855,11 +1001,23 @@ exports.delete = async (req, res) => {
       });
     }
 
-    await yesno.destroy();
+    await yesno.update({ isArchived: true });
+
+    if (yesno.recurrenceGroupId && yesno.occurrenceDate) {
+      await YesNo.update(
+        { isArchived: true },
+        {
+          where: {
+            recurrenceGroupId: yesno.recurrenceGroupId,
+            occurrenceDate: yesno.occurrenceDate,
+          },
+        }
+      );
+    }
 
     res.status(200).json({
       success: true,
-      message: 'Yes/No deleted successfully',
+      message: 'Daily Checklist item archived successfully',
     });
   } catch (error) {
     console.error('Error deleting Yes/No:', error.message);
@@ -880,6 +1038,11 @@ exports.bulkUpload = async (req, res) => {
         success: false,
         message: 'Unable to resolve user from token',
       });
+    }
+
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
     }
 
     if (!req.file) {
@@ -1070,8 +1233,16 @@ exports.exportData = async (req, res) => {
         message: 'Unable to resolve user from token',
       });
     }
+
+    const hasArchiveColumn = await ensureIsArchivedColumn();
+    if (!hasArchiveColumn) {
+      throw new Error('Database schema missing isArchived column. Run the latest migrations.');
+    }
     const yesnoItems = await YesNo.findAll({
-      where: { userId },
+      where: {
+        userId,
+        [Op.or]: activeChecklistClause,
+      },
       order: [['createdAt', 'DESC']],
     });
 

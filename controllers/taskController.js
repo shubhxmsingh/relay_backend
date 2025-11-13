@@ -1507,7 +1507,7 @@ const updateTask = async (req, res) => {
         (currentTask.assigned_by || currentTask.created_by)
       ) {
         const remarkSuffix =
-          (status === "Hold" || status === "Overaging") && statusRemark
+          (status === "Hold" || status === "Revalidate") && statusRemark
             ? ` Remark: ${statusRemark}`
             : "";
         try {

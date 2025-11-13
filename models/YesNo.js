@@ -20,11 +20,13 @@ const YesNo = sequelize.define('YesNo', {
   type: {
     type: DataTypes.STRING,
     allowNull: false,
+    defaultValue: 'Checklist',
     comment: 'Type of Yes/No',
   },
   location: {
     type: DataTypes.STRING,
     allowNull: false,
+    defaultValue: 'HEAD OFFICE',
     comment: 'Location',
   },
   department: {
@@ -66,6 +68,12 @@ const YesNo = sequelize.define('YesNo', {
     type: DataTypes.BOOLEAN,
     defaultValue: false,
     comment: 'Whether this is a recurring item',
+  },
+  isArchived: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    comment: 'Soft delete flag so manually removed items stay hidden',
   },
   // Planning Stage
   plannedFromTime: {

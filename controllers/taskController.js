@@ -536,6 +536,123 @@ async function findDepartmentByName(name) {
   return await SDepartment.findOne({ where: { name } });
 }
 
+const normalizeAssigneeIdList = (incoming) => {
+  if (incoming === null || incoming === undefined) {
+    return [];
+  }
+
+  let raw = incoming;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      raw = parsed;
+    } catch {
+      raw = raw
+        .split(/[,;\s]+/)
+        .map((segment) => segment.trim())
+        .filter(Boolean);
+    }
+  }
+
+  if (!Array.isArray(raw)) {
+    raw = [raw];
+  }
+
+  const seen = new Set();
+  const result = [];
+  for (const value of raw) {
+    if (value === null || value === undefined) continue;
+    const normalized = String(value).trim();
+    if (!normalized) continue;
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(normalized);
+  }
+
+  return result;
+};
+
+async function syncGroupAssignments({
+  taskId,
+  groupId,
+  assigneeIds,
+  sharedUpdate,
+  statusForNew,
+  assignedBy,
+}) {
+  if (!groupId) return;
+  if (!Array.isArray(assigneeIds) || assigneeIds.length === 0) return;
+
+  const uniqueAssignees = [];
+  const seenAssignees = new Set();
+  for (const id of assigneeIds) {
+    if (id === null || id === undefined) continue;
+    const key = String(id);
+    if (seenAssignees.has(key)) continue;
+    seenAssignees.add(key);
+    uniqueAssignees.push(id);
+  }
+
+  if (uniqueAssignees.length === 0) return;
+
+  const groupTasks = await STask.findAll({ where: { group_id: groupId } });
+
+  const tasksByAssignee = new Map();
+  groupTasks.forEach((row) => {
+    tasksByAssignee.set(String(row.assigned_to), row);
+  });
+
+  const sanitizedUpdate = Object.fromEntries(
+    Object.entries(sharedUpdate || {}).filter(([, value]) => value !== undefined)
+  );
+
+  for (const row of groupTasks) {
+    const key = String(row.assigned_to);
+    if (!seenAssignees.has(key) && String(row.id) !== String(taskId)) {
+      const attachment = row.file_attachment;
+      await Task.deleteTask(row.id);
+      if (attachment) {
+        await cleanupAttachmentIfOrphaned(attachment);
+      }
+    }
+  }
+
+  for (const assigneeId of uniqueAssignees) {
+    const key = String(assigneeId);
+    const existing = tasksByAssignee.get(key);
+    if (existing) {
+      if (String(existing.id) === String(taskId)) {
+        continue;
+      }
+      await Task.updateTask(existing.id, {
+        ...sanitizedUpdate,
+        assigned_to: assigneeId,
+        group_id: groupId,
+      });
+    } else {
+      await Task.create({
+        ...sanitizedUpdate,
+        status: statusForNew,
+        assigned_by: assignedBy,
+        assigned_to: assigneeId,
+        group_id: groupId,
+      });
+    }
+  }
+
+  try {
+    const groupInstance = await SGroup.findByPk(groupId);
+    if (groupInstance) {
+      await groupInstance.setMembers(uniqueAssignees);
+    }
+  } catch (err) {
+    console.warn(
+      "Failed to synchronize group members during task update:",
+      err.message
+    );
+  }
+}
+
 // Create a task and optionally sync to Google for the assigned user
 const createTask = async (req, res) => {
   const {
@@ -1302,6 +1419,8 @@ const updateTask = async (req, res) => {
     kpi,
     project_id,
     statusRemark,
+    assignees,
+    group_id: incomingGroupId,
   } = req.body;
 
   const newFileName = req.file ? req.file.filename : null;
@@ -1347,6 +1466,66 @@ const updateTask = async (req, res) => {
         .json({ error: "Not authorized to edit this task" });
     }
 
+    const convertAssigneeId = (raw) => {
+      if (raw === null || raw === undefined) return null;
+      if (typeof currentTask.assigned_to === "number") {
+        const numeric = Number(raw);
+        return Number.isFinite(numeric) ? numeric : null;
+      }
+      return String(raw).trim();
+    };
+
+    const requestedAssigneeIds = normalizeAssigneeIdList(assignees)
+      .map((id) => convertAssigneeId(id))
+      .filter((id) => id !== null && id !== undefined);
+    const hasAssigneeOverride = requestedAssigneeIds.length > 0;
+    const multipleAssigneesRequested = requestedAssigneeIds.length > 1;
+    const incomingAssignedTo =
+      assigned_to !== null && assigned_to !== undefined
+        ? convertAssigneeId(assigned_to)
+        : null;
+    let normalizedAssignedTo = null;
+    if (hasAssigneeOverride) {
+      normalizedAssignedTo = requestedAssigneeIds[0] ?? null;
+    } else if (incomingAssignedTo !== null && incomingAssignedTo !== undefined) {
+      normalizedAssignedTo = incomingAssignedTo;
+    } else {
+      normalizedAssignedTo = currentTask.assigned_to;
+    }
+
+    let targetGroupId =
+      currentTask.group_id ||
+      (incomingGroupId !== null && incomingGroupId !== undefined
+        ? String(incomingGroupId).trim() || null
+        : null);
+
+    if (multipleAssigneesRequested && !targetGroupId) {
+      try {
+        const baseTitle = String(title || currentTask.title || "Task").trim();
+        const groupName = `${baseTitle || "Task"}_group`.slice(0, 95);
+        const newGroup = await SGroup.create({
+          name: groupName,
+          description: `Auto-created group for task "${baseTitle}" (edit)`.slice(
+            0,
+            255
+          ),
+          created_by: currentTask.assigned_by || req.user?.userId || null,
+        });
+        targetGroupId = newGroup.id;
+      } catch (groupError) {
+        console.error("Failed to create group during task edit:", groupError);
+        return res
+          .status(500)
+          .json({ error: "Failed to prepare group for multi-assignee task" });
+      }
+    }
+
+    const nextGroupId = multipleAssigneesRequested
+      ? targetGroupId
+      : hasAssigneeOverride
+      ? null
+      : currentTask.group_id;
+
     // Update task in database
     try {
       // Persist status remark in TaskAction if status changed and remark provided
@@ -1366,11 +1545,15 @@ const updateTask = async (req, res) => {
         status,
         priority,
         due_date,
-        assigned_to: assigned_to || currentTask.assigned_to,
+        assigned_to:
+          normalizedAssignedTo !== null && normalizedAssignedTo !== undefined
+            ? normalizedAssignedTo
+            : currentTask.assigned_to,
         department_id,
         kpi,
         project_id,
         statusRemark,
+        group_id: nextGroupId,
       };
 
       const hadExistingFile = !!currentTask.file_attachment;
@@ -1387,6 +1570,70 @@ const updateTask = async (req, res) => {
 
       if (shouldRemoveExistingFile) {
         await cleanupAttachmentIfOrphaned(currentTask.file_attachment, taskId);
+      }
+
+      if (hasAssigneeOverride) {
+        if (multipleAssigneesRequested && nextGroupId) {
+          const sharedUpdatePayload = {
+            title: title !== undefined ? title : currentTask.title,
+            description:
+              description !== undefined ? description : currentTask.description,
+            priority: priority !== undefined ? priority : currentTask.priority,
+            due_date:
+              due_date !== undefined ? due_date : currentTask.due_date,
+            project_id:
+              project_id !== undefined ? project_id : currentTask.project_id,
+            department_id:
+              department_id !== undefined
+                ? department_id
+                : currentTask.department_id,
+            kpi: kpi !== undefined ? kpi : currentTask.kpi,
+            file_attachment:
+              updatePayload.file_attachment !== undefined
+                ? updatePayload.file_attachment
+                : currentTask.file_attachment,
+          };
+
+          await syncGroupAssignments({
+            taskId,
+            groupId: nextGroupId,
+            assigneeIds: requestedAssigneeIds,
+            sharedUpdate: sharedUpdatePayload,
+            statusForNew: status || currentTask.status || "Pending",
+            assignedBy:
+              currentTask.assigned_by ||
+              currentTask.created_by ||
+              req.user?.userId ||
+              null,
+          });
+        } else if (!multipleAssigneesRequested && currentTask.group_id) {
+          const siblings = await STask.findAll({
+            where: {
+              group_id: currentTask.group_id,
+              id: { [Op.ne]: taskId },
+            },
+          });
+
+          for (const sibling of siblings) {
+            const siblingAttachment = sibling.file_attachment;
+            await Task.deleteTask(sibling.id);
+            if (siblingAttachment) {
+              await cleanupAttachmentIfOrphaned(siblingAttachment);
+            }
+          }
+
+          try {
+            const existingGroup = await SGroup.findByPk(currentTask.group_id);
+            if (existingGroup) {
+              await existingGroup.setMembers([]);
+            }
+          } catch (groupCleanupError) {
+            console.warn(
+              "Failed to clean up group members after converting to single:",
+              groupCleanupError.message
+            );
+          }
+        }
       }
     } catch (updateError) {
       console.error("Error updating task in database:", updateError);

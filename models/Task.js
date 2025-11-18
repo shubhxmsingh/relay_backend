@@ -54,12 +54,12 @@ const Task = sequelize.define('Task', {
   created_at: {
     type: DataTypes.DATE,
     allowNull: false,
-    defaultValue: Sequelize.literal('getutcdate()'),
+    defaultValue: DataTypes.NOW,
   },
   updated_at: {
     type: DataTypes.DATE,
     allowNull: false,
-    defaultValue: Sequelize.literal('getutcdate()'),
+    defaultValue: DataTypes.NOW,
   },
   priority: {
     type: DataTypes.STRING(60),

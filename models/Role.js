@@ -52,12 +52,12 @@ const Role = sequelize.define(
     created_at: {
       type: DataTypes.DATE,
       allowNull: false,
-      defaultValue: Sequelize.literal('GETUTCDATE()'),
+      defaultValue: DataTypes.NOW,
     },
     updated_at: {
       type: DataTypes.DATE,
       allowNull: false,
-      defaultValue: Sequelize.literal('GETUTCDATE()'),
+      defaultValue: DataTypes.NOW,
     },
   },
   {

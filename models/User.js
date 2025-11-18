@@ -96,12 +96,12 @@ const User = sequelize.define(
     created_at: {
       type: DataTypes.DATE, // datetime2
       allowNull: false,
-      defaultValue: Sequelize.literal('GETUTCDATE()'),
+      defaultValue: DataTypes.NOW,
     },
     updated_at: {
       type: DataTypes.DATE, // datetime2
       allowNull: false,
-      defaultValue: Sequelize.literal('GETUTCDATE()'),
+      defaultValue: DataTypes.NOW,
     },
   },
   {
@@ -128,10 +128,10 @@ User.getGoogleTokens = async function (userId) {
   });
   return user
     ? {
-        google_access_token: user.google_access_token,
-        google_refresh_token: user.google_refresh_token,
-        google_token_expires_at: user.google_token_expires_at,
-      }
+      google_access_token: user.google_access_token,
+      google_refresh_token: user.google_refresh_token,
+      google_token_expires_at: user.google_token_expires_at,
+    }
     : null;
 };
 

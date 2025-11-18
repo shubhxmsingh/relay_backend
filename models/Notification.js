@@ -1,4 +1,4 @@
-const { DataTypes, Sequelize } = require('sequelize');
+    const { DataTypes, Sequelize } = require('sequelize');
 const sequelize = require("../config/sequelize")
 
 const Notification = sequelize.define('Notification', {

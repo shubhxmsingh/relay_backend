@@ -366,6 +366,51 @@ const formatISOToDDMMYYYY = (iso) => {
   return `${dd.padStart(2, "0")}-${mm.padStart(2, "0")}-${yyyy}`;
 };
 
+const normalizeToSqlDate = (value) => {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      return null;
+    }
+    return value.toISOString().slice(0, 10);
+  }
+
+  const raw = String(value).trim();
+  if (!raw) {
+    return null;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return raw;
+  }
+
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return parsed.toISOString().slice(0, 10);
+};
+
+const formatDateForDisplay = (value) => {
+  const normalized = normalizeToSqlDate(value);
+  if (!normalized) {
+    return null;
+  }
+  const date = new Date(`${normalized}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toLocaleDateString();
+};
+
+const toSqlDateOnly = (value) => {
+  const normalized = normalizeToSqlDate(value);
+  return normalized || null;
+};
+
 const deleteAttachmentFile = (fileName) => {
   if (!fileName) return;
   const safeName = path.basename(fileName);
@@ -660,6 +705,7 @@ const createTask = async (req, res) => {
     description,
     status,
     due_date,
+    start_date,
     created_by, // legacy name; mapped to assigned_by
     assigned_to,
     assignees, // New: array of user IDs for multi-user assignment
@@ -674,6 +720,43 @@ const createTask = async (req, res) => {
   const uploadedOriginalName = req.file ? req.file.originalname : null;
 
   try {
+    let normalizedDueDate;
+    if (due_date !== undefined) {
+      if (due_date === null) {
+        normalizedDueDate = null;
+      } else {
+        const trimmedDueDate =
+          typeof due_date === "string" ? due_date.trim() : due_date;
+        if (trimmedDueDate === "") {
+          normalizedDueDate = null;
+        } else {
+          const sqlDueDate = normalizeToSqlDate(trimmedDueDate);
+          if (!sqlDueDate) {
+            return res
+              .status(400)
+              .json({ error: "Invalid due date format. Use YYYY-MM-DD." });
+          }
+          normalizedDueDate = sqlDueDate;
+        }
+      }
+    }
+
+    let normalizedStartDate = null;
+    if (start_date !== undefined && start_date !== null) {
+      const trimmed = typeof start_date === "string" ? start_date.trim() : start_date;
+      if (trimmed === "") {
+        normalizedStartDate = null;
+      } else {
+        const sqlDate = normalizeToSqlDate(trimmed);
+        if (!sqlDate) {
+          return res
+            .status(400)
+            .json({ error: "Invalid start date format. Use YYYY-MM-DD." });
+        }
+        normalizedStartDate = sqlDate;
+      }
+    }
+
     let assignedUsers = [];
     let isGroupAssignment = false;
     let groupData = null; // Initialize groupData variable
@@ -784,7 +867,8 @@ const createTask = async (req, res) => {
         title,
         description,
         status,
-        due_date,
+        due_date: toSqlDateOnly(normalizedDueDate),
+        start_date: toSqlDateOnly(normalizedStartDate),
         assigned_by: created_by || req.user?.userId,
         assigned_to: assignedUser.id,
         department_id,
@@ -808,6 +892,9 @@ const createTask = async (req, res) => {
 
         // Send assignment email
         if (assignedUser.email) {
+          const startDateDisplay = formatDateForDisplay(
+            createdTask.start_date || normalizedStartDate
+          );
           const mailDetails = {
             taskName: createdTask.title,
             targetDate: createdTask.due_date
@@ -826,6 +913,7 @@ const createTask = async (req, res) => {
             } ${assignedUser.last_name || assignedUser.LastName || ""}`.trim(),
             taskSummary: createdTask.description || "",
             priority: createdTask.priority || priority || null,
+            startDate: startDateDisplay,
             // Add group information if this is a group assignment
             isGroupAssignment,
             groupName:
@@ -1414,6 +1502,7 @@ const updateTask = async (req, res) => {
     status,
     priority,
     due_date,
+    start_date,
     assigned_to,
     department_id,
     kpi,
@@ -1465,6 +1554,46 @@ const updateTask = async (req, res) => {
         .status(403)
         .json({ error: "Not authorized to edit this task" });
     }
+
+    const startDateProvided = start_date !== undefined;
+    let normalizedStartDateForUpdate;
+    if (startDateProvided) {
+      if (start_date === null || start_date === "") {
+        normalizedStartDateForUpdate = null;
+      } else {
+        const sqlDate = normalizeToSqlDate(start_date);
+        if (!sqlDate) {
+          return res
+            .status(400)
+            .json({ error: "Invalid start date format. Use YYYY-MM-DD." });
+        }
+        normalizedStartDateForUpdate = sqlDate;
+      }
+    }
+
+    const dueDateProvided = due_date !== undefined;
+    let normalizedDueDateForUpdate;
+    if (dueDateProvided) {
+      if (due_date === null) {
+        normalizedDueDateForUpdate = null;
+      } else {
+        const trimmedDueDate =
+          typeof due_date === "string" ? due_date.trim() : due_date;
+        if (trimmedDueDate === "") {
+          normalizedDueDateForUpdate = null;
+        } else {
+          const sqlDueDate = normalizeToSqlDate(trimmedDueDate);
+          if (!sqlDueDate) {
+            return res
+              .status(400)
+              .json({ error: "Invalid due date format. Use YYYY-MM-DD." });
+          }
+          normalizedDueDateForUpdate = sqlDueDate;
+        }
+      }
+    }
+
+    const existingDueDateSql = normalizeToSqlDate(currentTask.due_date);
 
     const convertAssigneeId = (raw) => {
       if (raw === null || raw === undefined) return null;
@@ -1544,7 +1673,6 @@ const updateTask = async (req, res) => {
         description,
         status,
         priority,
-        due_date,
         assigned_to:
           normalizedAssignedTo !== null && normalizedAssignedTo !== undefined
             ? normalizedAssignedTo
@@ -1555,6 +1683,14 @@ const updateTask = async (req, res) => {
         statusRemark,
         group_id: nextGroupId,
       };
+
+      if (dueDateProvided) {
+        updatePayload.due_date = toSqlDateOnly(normalizedDueDateForUpdate);
+      }
+
+      if (startDateProvided) {
+        updatePayload.start_date = toSqlDateOnly(normalizedStartDateForUpdate);
+      }
 
       const hadExistingFile = !!currentTask.file_attachment;
       const shouldRemoveExistingFile =
@@ -1573,14 +1709,21 @@ const updateTask = async (req, res) => {
       }
 
       if (hasAssigneeOverride) {
+        const existingStartDateSql = normalizeToSqlDate(currentTask.start_date);
         if (multipleAssigneesRequested && nextGroupId) {
           const sharedUpdatePayload = {
             title: title !== undefined ? title : currentTask.title,
             description:
               description !== undefined ? description : currentTask.description,
             priority: priority !== undefined ? priority : currentTask.priority,
-            due_date:
-              due_date !== undefined ? due_date : currentTask.due_date,
+            due_date: toSqlDateOnly(
+              dueDateProvided
+                ? normalizedDueDateForUpdate
+                : existingDueDateSql
+            ),
+            start_date: startDateProvided
+              ? toSqlDateOnly(normalizedStartDateForUpdate)
+              : toSqlDateOnly(existingStartDateSql),
             project_id:
               project_id !== undefined ? project_id : currentTask.project_id,
             department_id:
@@ -2120,6 +2263,13 @@ const bulkUploadTasks = async (req, res) => {
             taskData.due_date = normalized;
             taskData.due_date_display = formatISOToDDMMYYYY(normalized);
             break;
+          case "start_date":
+          case "startdate":
+          case "start_date_dd_mm_yyyy":
+            const normalizedStart = normalizeDateInput(value);
+            taskData.start_date = normalizedStart;
+            taskData.start_date_display = formatISOToDDMMYYYY(normalizedStart);
+            break;
           case "task_type":
           case "tasktype":
           case "type":
@@ -2149,6 +2299,7 @@ const bulkUploadTasks = async (req, res) => {
           ? taskData.assigned_to_list.join(", ")
           : taskData.assigned_to_raw,
         due_date: taskData.due_date_display || taskData.due_date,
+        start_date: taskData.start_date_display || taskData.start_date,
       };
 
       // Validate required fields
@@ -2264,6 +2415,19 @@ const bulkUploadTasks = async (req, res) => {
           continue;
         }
 
+        let startDateValue = null;
+        if (taskData.start_date) {
+          const normalizedStart = normalizeToSqlDate(taskData.start_date);
+          if (!normalizedStart) {
+            const message = `Row ${i + 2}: Invalid date format for start_date: "${
+              taskData.start_date
+            }"`;
+            errors.push(message);
+            continue;
+          }
+          startDateValue = normalizedStart;
+        }
+
         const priorityValue = taskData.priority || taskData.task_type || "";
 
         let groupIdForRow = null;
@@ -2306,6 +2470,7 @@ const bulkUploadTasks = async (req, res) => {
             description: taskData.description || "",
             status: taskData.status || "Pending",
             due_date: dueDate,
+            start_date: toSqlDateOnly(startDateValue),
             assigned_by: assigned_by,
             assigned_to: employee.id,
             department_id: department_id,
@@ -2337,6 +2502,9 @@ const bulkUploadTasks = async (req, res) => {
                 } ${employee.last_name || employee.LastName || ""}`.trim(),
                 taskSummary: createdTask.description || "",
                 priority: createdTask.priority || priorityValue || null,
+                startDate: formatDateForDisplay(
+                  createdTask.start_date || startDateValue
+                ),
               };
               sendTaskAssignmentEmail(employee.email, mailDetails, {
                 fromName: `${decoded.FirstName || decoded.first_name || ""} ${

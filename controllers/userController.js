@@ -1,4 +1,4 @@
-const { User, Role, Permission } = require("../models");
+const { User, Role, Permission, Department } = require("../models");
 const { aggregateScopes } = require("../utils/roleScope");
 const { collectSubordinateMap } = require("../utils/hierarchy");
 
@@ -17,6 +17,18 @@ exports.getUsers = async (req, res) => {
       return res.status(401).json({ message: "Not authenticated" });
     }
 
+    const baseAttributes = [
+      "id",
+      "first_name",
+      "last_name",
+      "email",
+      "department_id",
+    ];
+
+    const baseInclude = [
+      { model: Department, as: "department", attributes: ["id", "name"] },
+    ];
+
     const roles = await Role.findAll({
       where: { assigned_user_id: requesterId },
       include: [{ model: Permission, as: "permission", attributes: ["name"] }],
@@ -25,7 +37,8 @@ exports.getUsers = async (req, res) => {
     const scopeMatrix = aggregateScopes(roles);
     if (isSuperAdmin(scopeMatrix)) {
       const users = await User.findAll({
-        attributes: ["id", "first_name", "last_name", "email"],
+        attributes: baseAttributes,
+        include: baseInclude,
         order: [
           ["first_name", "ASC"],
           ["last_name", "ASC"],
@@ -44,7 +57,8 @@ exports.getUsers = async (req, res) => {
     const subordinateIds = Array.from(subordinateMap.keys());
     const users = await User.findAll({
       where: { id: subordinateIds },
-      attributes: ["id", "first_name", "last_name", "email"],
+      attributes: baseAttributes,
+      include: baseInclude,
       order: [
         ["first_name", "ASC"],
         ["last_name", "ASC"],

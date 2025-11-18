@@ -1001,23 +1001,28 @@ exports.delete = async (req, res) => {
       });
     }
 
-    await yesno.update({ isArchived: true });
+    const archiveWhere = {
+      userId,
+      [Op.or]: activeChecklistClause,
+    };
 
-    if (yesno.recurrenceGroupId && yesno.occurrenceDate) {
-      await YesNo.update(
-        { isArchived: true },
-        {
-          where: {
-            recurrenceGroupId: yesno.recurrenceGroupId,
-            occurrenceDate: yesno.occurrenceDate,
-          },
-        }
-      );
+    if (yesno.recurrenceGroupId) {
+      archiveWhere.recurrenceGroupId = yesno.recurrenceGroupId;
+    } else {
+      archiveWhere.id = yesno.id;
     }
+
+    await YesNo.update(
+      { isArchived: true },
+      {
+        where: archiveWhere,
+      }
+    );
 
     res.status(200).json({
       success: true,
-      message: 'Daily Checklist item archived successfully',
+      message: 'Daily Checklist series archived successfully',
+      recurrenceGroupId: yesno.recurrenceGroupId || null,
     });
   } catch (error) {
     console.error('Error deleting Yes/No:', error.message);

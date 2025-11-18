@@ -45,6 +45,10 @@ const Task = sequelize.define('Task', {
     type: DataTypes.DATE,
     allowNull: true,
   },
+  start_date: {
+    type: DataTypes.DATEONLY,
+    allowNull: true,
+  },
   kpi: { type: DataTypes.STRING(100), allowNull: true },
   file_attachment: { type: DataTypes.STRING(510), allowNull: true },
   synced_to_google: { type: DataTypes.BOOLEAN, allowNull: true, defaultValue: false },
@@ -84,6 +88,7 @@ const Task = sequelize.define('Task', {
     { fields: ['assigned_by', 'status'] },
     { fields: ['project_id'] },
     { fields: ['due_date'] },
+    { fields: ['start_date'] },
     { fields: ['group_id'] },
   ],
 });

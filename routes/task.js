@@ -5,9 +5,15 @@ const taskController = require("../controllers/taskController");
 const { taskPermission } = require("../middleware/authorization");
 const auth = require("../middleware/auth");
 
+const multipartUpload = upload.fields([
+  { name: "file", maxCount: 1 },
+  { name: "statusAttachments", maxCount: 5 },
+  { name: "taskAttachments", maxCount: 5 },
+]);
+
 const handleOptionalFileUpload = (req, res, next) => {
   if (typeof req.is === "function" && req.is("multipart/form-data")) {
-    return upload.single("file")(req, res, (err) => {
+    return multipartUpload(req, res, (err) => {
       if (err) {
         if (err.code === "LIMIT_FILE_SIZE") {
           return res
@@ -18,6 +24,19 @@ const handleOptionalFileUpload = (req, res, next) => {
           .status(400)
           .json({ error: err.message || "File upload failed" });
       }
+
+      if (req.files && Array.isArray(req.files.file) && req.files.file[0]) {
+        req.file = req.files.file[0];
+      }
+
+      if (
+        req.files &&
+        Array.isArray(req.files.taskAttachments) &&
+        req.files.taskAttachments.length > 0
+      ) {
+        req.taskAttachments = req.files.taskAttachments;
+      }
+
       return next();
     });
   }

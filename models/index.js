@@ -14,6 +14,7 @@ const Role = require("./Role");
 const TaskAction = require("./TaskAction");
 const TaskCollaborator = require("./TaskCollaborator");
 const YesNo = require("./YesNo");
+const TaskActionAttachment = require("./TaskActionAttachment");
 
 // Associations
 User.belongsTo(Department, { foreignKey: "department_id", as: "department" });
@@ -32,6 +33,14 @@ TaskAction.belongsTo(Task, { foreignKey: "task_id", as: "task" });
 TaskAction.belongsTo(User, { foreignKey: "user_id", as: "user" });
 // Add reverse association for Task actions
 Task.hasMany(TaskAction, { foreignKey: "task_id", as: "actions" });
+TaskAction.hasMany(TaskActionAttachment, {
+  foreignKey: "task_action_id",
+  as: "attachments",
+});
+TaskActionAttachment.belongsTo(TaskAction, {
+  foreignKey: "task_action_id",
+  as: "action",
+});
 
 // Task collaborators
 TaskCollaborator.belongsTo(Task, { foreignKey: "task_id", as: "task" });
@@ -112,6 +121,7 @@ module.exports = {
   Permission,
   Role,
   TaskAction,
+  TaskActionAttachment,
   TaskCollaborator,
   YesNo,
 };

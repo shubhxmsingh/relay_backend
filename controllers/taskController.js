@@ -8,6 +8,7 @@ const {
   Project: SProject,
   ProjectMember,
   TaskAction: STaskAction,
+  TaskActionAttachment: STaskActionAttachment,
   Role: SRole,
   Permission: SPermission,
 } = require("../models");
@@ -716,8 +717,46 @@ const createTask = async (req, res) => {
     group_id, // New field for group assignments
   } = req.body;
 
-  const uploadedFileName = req.file ? req.file.filename : null;
-  const uploadedOriginalName = req.file ? req.file.originalname : null;
+  const rawTaskAttachments = Array.isArray(req.taskAttachments)
+    ? req.taskAttachments
+    : Array.isArray(req.files?.taskAttachments)
+    ? req.files.taskAttachments
+    : [];
+
+  const uploadsPool = [];
+  if (req.file && req.file.filename) {
+    uploadsPool.push(req.file);
+  }
+  for (const file of rawTaskAttachments) {
+    if (file && file.filename) {
+      uploadsPool.push(file);
+    }
+  }
+
+  const uniqueUploadFiles = [];
+  const seenUploadNames = new Set();
+  for (const file of uploadsPool) {
+    if (!file?.filename) continue;
+    if (seenUploadNames.has(file.filename)) continue;
+    seenUploadNames.add(file.filename);
+    uniqueUploadFiles.push(file);
+  }
+
+  const primaryUpload = uniqueUploadFiles[0] || null;
+  const uploadedFileName = primaryUpload ? primaryUpload.filename : null;
+  const uploadedOriginalName = primaryUpload ? primaryUpload.originalname : null;
+
+  let attachmentsBoundToTasks = false;
+  const cleanupUploadedAttachments = () => {
+    if (attachmentsBoundToTasks) {
+      return;
+    }
+    uniqueUploadFiles.forEach((file) => {
+      if (file?.filename) {
+        deleteAttachmentFile(file.filename);
+      }
+    });
+  };
 
   try {
     let normalizedDueDate;
@@ -732,6 +771,7 @@ const createTask = async (req, res) => {
         } else {
           const sqlDueDate = normalizeToSqlDate(trimmedDueDate);
           if (!sqlDueDate) {
+            cleanupUploadedAttachments();
             return res
               .status(400)
               .json({ error: "Invalid due date format. Use YYYY-MM-DD." });
@@ -749,6 +789,7 @@ const createTask = async (req, res) => {
       } else {
         const sqlDate = normalizeToSqlDate(trimmed);
         if (!sqlDate) {
+          cleanupUploadedAttachments();
           return res
             .status(400)
             .json({ error: "Invalid start date format. Use YYYY-MM-DD." });
@@ -810,12 +851,14 @@ const createTask = async (req, res) => {
             members: usersToAdd.map((m) => m.toJSON()),
           };
         } else {
+          cleanupUploadedAttachments();
           return res
             .status(400)
             .json({ error: "No valid users found for group assignment" });
         }
       } catch (err) {
         console.error("Error creating auto-group:", err);
+        cleanupUploadedAttachments();
         return res
           .status(500)
           .json({ error: "Failed to create group for multi-user assignment" });
@@ -835,6 +878,7 @@ const createTask = async (req, res) => {
         };
         assignedUsers = group.members;
       } else {
+        cleanupUploadedAttachments();
         return res
           .status(400)
           .json({ error: "Group not found or has no members" });
@@ -846,6 +890,7 @@ const createTask = async (req, res) => {
         assignedUsers = [assignedUser];
       }
     } else {
+      cleanupUploadedAttachments();
       return res
         .status(400)
         .json({
@@ -860,6 +905,13 @@ const createTask = async (req, res) => {
       : req.user
       ? await findUserById(req.user.userId)
       : null;
+
+    if (!Array.isArray(assignedUsers) || assignedUsers.length === 0) {
+      cleanupUploadedAttachments();
+      return res
+        .status(400)
+        .json({ error: "No valid assignees were provided" });
+    }
 
     // Create tasks for each assigned user
     for (const assignedUser of assignedUsers) {
@@ -884,11 +936,48 @@ const createTask = async (req, res) => {
 
       console.log("creaetdTaskId", createdTaskId);
 
+      if (!attachmentsBoundToTasks && uniqueUploadFiles.length > 0) {
+        attachmentsBoundToTasks = true;
+      }
+
       // Get the created task details
       const createdTask = await Task.getTaskById(createdTaskId);
 
       if (createdTask) {
         createdTasks.push(createdTask);
+
+        if (uniqueUploadFiles.length > 0) {
+          try {
+            const actionActorId =
+              creatorUser?.id ||
+              created_by ||
+              req.user?.userId ||
+              assignedUser.id ||
+              null;
+
+            const creationAction = await STaskAction.create({
+              task_id: createdTask.id,
+              user_id: actionActorId,
+              action: status || "Pending",
+              remarks: null,
+            });
+
+            await STaskActionAttachment.bulkCreate(
+              uniqueUploadFiles.map((file) => ({
+                task_action_id: creationAction.id,
+                file_name: file.filename,
+                original_name: file.originalname || null,
+                mime_type: file.mimetype || null,
+                file_size: file.size || null,
+              }))
+            );
+          } catch (attachmentErr) {
+            console.error(
+              "Failed to persist task creation attachments:",
+              attachmentErr.message
+            );
+          }
+        }
 
         // Send assignment email
         if (assignedUser.email) {
@@ -1035,6 +1124,9 @@ const createTask = async (req, res) => {
     res.status(201).json(responsePayload);
   } catch (err) {
     console.error("Error in createTask:", err);
+    if (!attachmentsBoundToTasks) {
+      cleanupUploadedAttachments();
+    }
     res.status(500).json({ error: "Database error: " + err.message });
   }
 };
@@ -1374,6 +1466,18 @@ const getTaskById = async (req, res) => {
               as: "user",
               attributes: ["id", "first_name", "last_name"],
             },
+            {
+              model: STaskActionAttachment,
+              as: "attachments",
+              attributes: [
+                "id",
+                "file_name",
+                "original_name",
+                "mime_type",
+                "file_size",
+                "created_at",
+              ],
+            },
           ],
         },
         {
@@ -1409,6 +1513,18 @@ const getTaskById = async (req, res) => {
                 model: SUser,
                 as: "user",
                 attributes: ["id", "first_name", "last_name"],
+              },
+              {
+                model: STaskActionAttachment,
+                as: "attachments",
+                attributes: [
+                  "id",
+                  "file_name",
+                  "original_name",
+                  "mime_type",
+                  "file_size",
+                  "created_at",
+                ],
               },
             ],
           },
@@ -1468,6 +1584,16 @@ const getTaskById = async (req, res) => {
         remark: a.remarks,
         createdAt: a.created_at,
         createdBy: buildUserDisplayName(a.user) || "System",
+        attachments: Array.isArray(a.attachments)
+          ? a.attachments.map((att) => ({
+              id: att.id,
+              fileName: att.file_name,
+              originalName: att.original_name,
+              mimeType: att.mime_type,
+              fileSize: att.file_size,
+              createdAt: att.created_at,
+            }))
+          : [],
       }));
 
     const assigneeFirst = taskJson.assignee?.first_name || null;
@@ -1517,8 +1643,19 @@ const updateTask = async (req, res) => {
   const removeAttachment =
     req.body?.remove_attachment === "true" ||
     req.body?.removeAttachment === "true";
+  const statusAttachmentFiles = Array.isArray(
+    req.files?.statusAttachments
+  )
+    ? req.files.statusAttachments
+    : [];
 
   const permissionGrant = req.taskPermissionGrant;
+
+  const trimmedStatusRemark =
+    typeof statusRemark === "string" ? statusRemark.trim() : "";
+  const hasStatusRemarkText = trimmedStatusRemark.length > 0;
+  const hasStatusAttachments = statusAttachmentFiles.length > 0;
+  let statusActionRecord = null;
 
   // Validate statusRemark length (max 2000 characters)
   if (statusRemark && statusRemark.length > 2000) {
@@ -1534,6 +1671,9 @@ const updateTask = async (req, res) => {
     if (!currentTask) {
       return res.status(404).json({ error: "Task not found" });
     }
+
+    const statusChangedFlag =
+      status && currentTask.status && status !== currentTask.status;
 
     // Check if user is authorized to edit this task (creator or assigned user)
     const currentUserId = req.user?.userId ?? req.body.currentUserId;
@@ -1657,17 +1797,18 @@ const updateTask = async (req, res) => {
 
     // Update task in database
     try {
-      // Persist status remark in TaskAction if status changed and remark provided
-      const statusChanged =
-        status && currentTask.status && status !== currentTask.status;
-      if (statusChanged && statusRemark && statusRemark.trim()) {
-        await STaskAction.create({
-          task_id: taskId,
-          user_id: req.user.userId,
-          action: status,
-          remarks: statusRemark,
+      if (!statusChangedFlag && hasStatusAttachments) {
+        statusAttachmentFiles.forEach((file) => {
+          if (file?.filename) {
+            deleteAttachmentFile(file.filename);
+          }
+        });
+        return res.status(400).json({
+          error:
+            "Attachments can only be added when updating the task status.",
         });
       }
+
       const updatePayload = {
         title,
         description,
@@ -1706,6 +1847,47 @@ const updateTask = async (req, res) => {
 
       if (shouldRemoveExistingFile) {
         await cleanupAttachmentIfOrphaned(currentTask.file_attachment, taskId);
+      }
+
+      if (statusChangedFlag) {
+        const actionActorId =
+          req.user?.userId ??
+          normalizedCurrentUserId ??
+          currentTask.assigned_by ??
+          currentTask.created_by ??
+          currentTask.assigned_to ??
+          null;
+
+        statusActionRecord = await STaskAction.create({
+          task_id: taskId,
+          user_id: actionActorId,
+          action: status,
+          remarks: hasStatusRemarkText ? trimmedStatusRemark : null,
+        });
+
+        if (hasStatusAttachments) {
+          try {
+            await STaskActionAttachment.bulkCreate(
+              statusAttachmentFiles.map((file) => ({
+                task_action_id: statusActionRecord.id,
+                file_name: file.filename,
+                original_name: file.originalname || null,
+                mime_type: file.mimetype || null,
+                file_size: file.size || null,
+              }))
+            );
+          } catch (attachmentErr) {
+            await statusActionRecord
+              .destroy({ force: true })
+              .catch(() => {});
+            statusAttachmentFiles.forEach((file) => {
+              if (file?.filename) {
+                deleteAttachmentFile(file.filename);
+              }
+            });
+            throw attachmentErr;
+          }
+        }
       }
 
       if (hasAssigneeOverride) {
@@ -1779,6 +1961,18 @@ const updateTask = async (req, res) => {
         }
       }
     } catch (updateError) {
+      if (statusActionRecord) {
+        try {
+          await statusActionRecord.destroy({ force: true });
+        } catch {}
+      }
+      if (hasStatusAttachments) {
+        statusAttachmentFiles.forEach((file) => {
+          if (file?.filename) {
+            deleteAttachmentFile(file.filename);
+          }
+        });
+      }
       console.error("Error updating task in database:", updateError);
       return res
         .status(500)
@@ -1795,61 +1989,70 @@ const updateTask = async (req, res) => {
 
     if (updatedTask.assigned_to) {
       try {
-        let newGoogleTaskId = updatedTask.google_task_id;
-        let newGoogleEventId = updatedTask.google_event_id;
-
-        // Delete existing Google task and create new one
-        if (updatedTask.google_task_id) {
-          try {
-            await GoogleService.deleteGoogleTask(
-              updatedTask.assigned_to,
-              updatedTask.google_task_id
-            );
-          } catch (deleteError) {
-            // Task might not exist, log and continue
-            if (deleteError.status !== 404) {
-              console.error("Error deleting Google task:", deleteError.message);
-            }
-          }
-        }
-
-        // Create new Google task
-        newGoogleTaskId = await GoogleService.createGoogleTask(
-          updatedTask.assigned_to,
-          updatedTask
+        const googleTokens = await SUser.getGoogleTokens(
+          updatedTask.assigned_to
         );
 
-        // Delete existing Google Calendar event and create new one
-        if (updatedTask.google_event_id) {
-          try {
-            await GoogleService.deleteGoogleCalendarEvent(
-              updatedTask.assigned_to,
-              updatedTask.google_event_id
+        if (!googleTokens || !googleTokens.google_access_token) {
+          await Task.updateGoogleSyncStatus(taskId, false, null, null);
+          if (process.env.NODE_ENV !== "production") {
+            console.info(
+              `Skipping Google sync for task ${taskId}: user ${updatedTask.assigned_to} not connected to Google`
             );
-          } catch (deleteError) {
-            // Event might not exist, log and continue
-            if (deleteError.status !== 404) {
-              console.error(
-                "Error deleting Google Calendar event:",
-                deleteError.message
+          }
+        } else {
+          let newGoogleTaskId = updatedTask.google_task_id;
+          let newGoogleEventId = updatedTask.google_event_id;
+
+          if (updatedTask.google_task_id) {
+            try {
+              await GoogleService.deleteGoogleTask(
+                updatedTask.assigned_to,
+                updatedTask.google_task_id
               );
+            } catch (deleteError) {
+              if (deleteError.status !== 404) {
+                console.error(
+                  "Error deleting Google task:",
+                  deleteError.message
+                );
+              }
             }
           }
+
+          newGoogleTaskId = await GoogleService.createGoogleTask(
+            updatedTask.assigned_to,
+            updatedTask
+          );
+
+          if (updatedTask.google_event_id) {
+            try {
+              await GoogleService.deleteGoogleCalendarEvent(
+                updatedTask.assigned_to,
+                updatedTask.google_event_id
+              );
+            } catch (deleteError) {
+              if (deleteError.status !== 404) {
+                console.error(
+                  "Error deleting Google Calendar event:",
+                  deleteError.message
+                );
+              }
+            }
+          }
+
+          newGoogleEventId = await GoogleService.createGoogleCalendarEvent(
+            updatedTask.assigned_to,
+            updatedTask
+          );
+
+          await Task.updateGoogleSyncStatus(
+            taskId,
+            true,
+            newGoogleTaskId,
+            newGoogleEventId
+          );
         }
-
-        // Create new Google Calendar event
-        newGoogleEventId = await GoogleService.createGoogleCalendarEvent(
-          updatedTask.assigned_to,
-          updatedTask
-        );
-
-        // Always update the database with new Google IDs since we're creating fresh ones
-        await Task.updateGoogleSyncStatus(
-          taskId,
-          true,
-          newGoogleTaskId,
-          newGoogleEventId
-        );
       } catch (error) {
         if (process.env.NODE_ENV !== "production") {
           console.error("Error updating Google services:", error);
@@ -1866,8 +2069,7 @@ const updateTask = async (req, res) => {
             req.user.last_name || req.user.LastName || ""
           }`.trim()) ||
         undefined;
-      const statusChanged =
-        status && currentTask.status && status !== currentTask.status;
+      const statusChanged = statusChangedFlag;
       // Notify assignee about generic update (only when status did not change)
       if (updatedTask.assigned_to && !statusChanged) {
         try {

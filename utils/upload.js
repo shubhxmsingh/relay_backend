@@ -68,4 +68,13 @@ const upload = multer({
   fileFilter,
 });
 
+const memoryStorage = multer.memoryStorage();
+
+const uploadToMemory = multer({
+  storage: memoryStorage,
+  limits: { fileSize: MAX_FILE_SIZE_BYTES },
+  fileFilter,
+});
+
 module.exports = upload;
+module.exports.uploadToMemory = uploadToMemory;

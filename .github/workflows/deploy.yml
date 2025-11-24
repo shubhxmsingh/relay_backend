@@ -24,9 +24,13 @@ jobs:
             # -----------------------------
             # Configuration
             # -----------------------------
-            APP_DIR=~/tasks_mgmt_app/backend/Taskboard_backend
+            APP_DIR=/home/ubuntu/tasks_mgmt_app/backend/Taskboard_backend
             APP_ID=0
             BRANCH=main
+
+            echo "$secrets.EC2_USER"
+
+            pwd
 
             echo "🟢 Starting deployment to production..."
             echo "📂 Navigating to app directory: $APP_DIR"

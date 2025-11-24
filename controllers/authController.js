@@ -1,9 +1,15 @@
 // Authentication and user account controller
 // Handles login/logout, user management, OTP-based reset, and Google OAuth
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
+const { signToken } = require("../utils/jwt");
 const { sendOTPEmail } = require("../utils/email");
-const { User, Department, PasswordResetToken } = require("../models/userModel");
+const {
+  User: SUser,
+  Department: SDepartment,
+  Designation: SDesignation,
+  PasswordResetToken: SPasswordResetToken,
+} = require("../models");
+const { Op, fn, col, where } = require("sequelize");
 const { getAuthUrl, getTokensFromCode } = require("../config/google");
 const GoogleService = require("../services/googleService");
 
@@ -17,11 +23,32 @@ const ALLOWED_DOMAINS = new Set([
   "vmartretail.com",
 ]);
 
+const buildCookieOptions = (overrides = {}) => {
+  const secure = process.env.NODE_ENV === "production";
+  const rawCookieDomain = process.env.COOKIE_DOMAIN;
+  const domain =
+    rawCookieDomain && rawCookieDomain.includes(".")
+      ? rawCookieDomain
+      : undefined;
+
+  const base = {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? "Strict" : "Lax",
+    path: "/",
+    domain,
+  };
+
+  return { ...base, ...overrides };
+};
+
 const getEmailDomain = (email) => {
   try {
-    return String(email || "")
-      .toLowerCase()
-      .split("@")[1] || "";
+    return (
+      String(email || "")
+        .toLowerCase()
+        .split("@")[1] || ""
+    );
   } catch {
     return "";
   }
@@ -29,8 +56,17 @@ const getEmailDomain = (email) => {
 
 const getEmployeeList = async (req, res) => {
   try {
-    const employeeList = await User.getAllEmp();
-    res.json(employeeList);
+    const list = await SUser.findAll({
+      attributes: ["id", "first_name", "last_name", "email", "department_id"],
+    });
+    const mapped = list.map((u) => ({
+      id: u.id,
+      FirstName: u.first_name,
+      LastName: u.last_name,
+      email: u.email,
+      department_id: u.department_id,
+    }));
+    res.json(mapped);
   } catch (err) {
     res.status(500).json({ message: "Server Error" });
   }
@@ -38,7 +74,9 @@ const getEmployeeList = async (req, res) => {
 
 const getDepartments = async (req, res) => {
   try {
-    const departments = await Department.getAll();
+    const departments = await SDepartment.findAll({
+      attributes: ["id", "name"],
+    });
     res.json(departments);
   } catch (err) {
     res.status(500).json({ message: "Server error" });
@@ -47,9 +85,35 @@ const getDepartments = async (req, res) => {
 
 const getDepartmentById = async (req, res) => {
   try {
-    const department = await Department.getById(req.params.id);
+    const department = await SDepartment.findByPk(req.params.id, {
+      attributes: ["id", "name"],
+    });
     if (!department) return res.status(404).json({ message: "Not found" });
     res.json(department);
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+const getDesignations = async (req, res) => {
+  try {
+    const designations = await SDesignation.findAll({
+      attributes: ["id", "name"],
+      order: [["name", "ASC"]],
+    });
+    res.json(designations);
+  } catch (err) {
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+const getDesignationById = async (req, res) => {
+  try {
+    const designation = await SDesignation.findByPk(req.params.id, {
+      attributes: ["id", "name"],
+    });
+    if (!designation) return res.status(404).json({ message: "Not found" });
+    res.json(designation);
   } catch (err) {
     res.status(500).json({ message: "Server error" });
   }
@@ -58,41 +122,105 @@ const getDepartmentById = async (req, res) => {
 // --- Public self-registration ---
 const registerUser = async (req, res) => {
   try {
-    const { FirstName, LastName, email, password, department_id } = req.body || {};
+    const { FirstName, LastName, email, password, department_id } =
+      req.body || {};
+
     if (!FirstName || !LastName || !email || !password) {
-      return res.status(400).json({ message: 'Missing required fields' });
+      return res.status(400).json({ message: "Missing required fields" });
     }
 
-    // Enforce domain allowlist
     const domain = getEmailDomain(email);
     if (!ALLOWED_DOMAINS.has(domain)) {
-      return res.status(403).json({ message: 'Email domain is not allowed' });
+      return res.status(403).json({ message: "Email domain is not allowed" });
     }
 
-    // Unique email check
-    const existing = await User.findByEmail(email);
-    if (existing) {
-      return res.status(409).json({ message: 'Email already registered' });
+    const existingUser = await SUser.findOne({
+      where: { email },
+      attributes: ["id", "password_hash"],
+    });
+
+    const password_hash = await bcrypt.hash(password, 10);
+
+    if (existingUser) {
+      if (existingUser.password_hash) {
+        return res
+          .status(400)
+          .json({ message: "You already registered. Please login." });
+      }
+
+      await existingUser.update({
+        password_hash,
+        first_name: FirstName,
+        last_name: LastName,
+        department_id: department_id || null,
+      });
+
+      return res.json({ message: "User registered successfully" });
     }
 
-    await User.create({ FirstName, LastName, email, password, department_id });
-    return res.status(201).json({ message: 'Account created successfully' });
+    const empSuffix = String(Date.now()).slice(-7);
+    const employee_code = `EMP${empSuffix}`;
+
+    await SUser.create({
+      employee_code,
+      first_name: FirstName,
+      last_name: LastName,
+      email,
+      password_hash,
+      department_id: department_id || null,
+    });
+
+    return res.status(201).json({ message: "Account created successfully" });
   } catch (err) {
-    return res.status(500).json({ message: 'Server error' });
+    if (err?.name === "SequelizeUniqueConstraintError") {
+      return res
+        .status(409)
+        .json({ message: "Email or EmpCode already exists" });
+    }
+    console.error("registerUser error:", err);
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 const createUser = async (req, res) => {
   const { EmpCode } = req.body;
   try {
-    const existingUser = await User.findByEmpCode(EmpCode);
+    const existingUser = await SUser.findOne({
+      where: { employee_code: EmpCode },
+      attributes: ["id"],
+    });
     if (existingUser) {
       return res.status(400).json({ message: "EmpCode already exists" });
     }
-    await User.createByAdmin(req.body);
+    const {
+      password,
+      email,
+      FirstName,
+      LastName,
+      Location,
+      department_id,
+      ContactNo,
+    } = req.body;
+    const password_hash = await bcrypt.hash(password, 10);
+    await SUser.create({
+      employee_code: EmpCode,
+      password_hash,
+      email,
+      first_name: FirstName,
+      last_name: LastName,
+      location: Location,
+      department_id,
+      contact_no: ContactNo,
+    });
     res.json({ message: "User created successfully" });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    if (err && err.name === "SequelizeUniqueConstraintError") {
+      return res
+        .status(409)
+        .json({ message: "Email or EmpCode already exists" });
+    }
+    console.error("createUser error:", err);
+    res.status(500).json({ message: err.message || "Server error" });
   }
 };
 
@@ -105,7 +233,36 @@ const loginUser = async (req, res) => {
       return res.status(403).json({ message: "Email domain is not allowed" });
     }
 
-    const user = await User.findByEmail(email);
+    // Find user with designation and department details
+    const user = await SUser.findOne({
+      where: { email },
+      attributes: [
+        "id",
+        "email",
+        "password_hash",
+        "first_name",
+        "last_name",
+        "employee_code",
+        "department_id",
+        "designation_id",
+        "contact_no",
+        "location",
+      ],
+      include: [
+        {
+          model: SDesignation,
+          as: "designation",
+          attributes: ["name"],
+          required: false,
+        },
+        {
+          model: SDepartment,
+          as: "department",
+          attributes: ["name"],
+          required: false,
+        },
+      ],
+    });
     if (!user) return res.status(400).json({ message: "Invalid credentials" });
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
@@ -116,64 +273,79 @@ const loginUser = async (req, res) => {
       return res.status(500).json({ message: "Server configuration error" });
     }
 
+    // Get designation and department names from the associations
+    const designationName = user.designation ? user.designation.name : null;
+    const departmentName = user.department ? user.department.name : null;
+
     // Set token expiration based on remember me preference
     const tokenExpiry = remember ? "30d" : "1h"; // 30 days if remember me, 1 hour if not
-    
-    const token = jwt.sign(
-      {
-        userId: user.id,
-        EmpCode: user.EmpCode,
-        email: user.email,
-        FirstName: user.FirstName,
-        LastName: user.LastName,
-        Role: user.Role,
-        Location: user.Location,
-        department_id: user.department_id,
-        ContactNo: user.ContactNo,
-      },
-      JWT_SECRET,
-      { expiresIn: tokenExpiry }
-    );
-    
+
+    // Sign JWT with consistent user object structure
+    const userPayload = {
+      userId: user.id,
+      email: user.email,
+      FirstName: user.first_name,
+      LastName: user.last_name,
+      EmpCode: user.employee_code,
+      department_id: user.department_id,
+      DepartmentName: departmentName,
+      designation_id: user.designation_id,
+      DesignationName: designationName,
+      ContactNo: user.contact_no,
+      Location: user.location,
+    };
+
+    const token = signToken({ user: userPayload }, { expiresIn: tokenExpiry });
+
     // Set cookie expiration based on remember me preference
     const cookieMaxAge = remember ? 30 * 24 * 60 * 60 * 1000 : 60 * 60 * 1000; // 30 days or 1 hour
-    
-    res.cookie("token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
-      maxAge: cookieMaxAge,
+
+    // Set cookie with appropriate options for environment
+    res.cookie("token", token, buildCookieOptions({ maxAge: cookieMaxAge }));
+
+    // Send success response immediately
+    res.json({
+      success: true,
+      user: {
+        userId: user.id,
+        email: user.email,
+        FirstName: user.first_name,
+        LastName: user.last_name,
+        EmpCode: user.employee_code,
+        department_id: user.department_id,
+        DepartmentName: departmentName,
+        designation_id: user.designation_id,
+        DesignationName: designationName,
+        ContactNo: user.contact_no,
+        Location: user.location,
+      },
     });
 
-    // Trigger auto-sync to Google services in the background
-    try {
-      const GoogleService = require('../services/googleService');
-      // Run sync asynchronously without waiting for response
-      GoogleService.syncAllUserTasks(user.id)
-        .then(result => {
-          if (result.success && result.syncedCount > 0) {
-            console.log(`Auto-sync completed for user ${user.id}: ${result.syncedCount} tasks synced`);
-          }
-        })
-        .catch(error => {
-          console.warn(`Auto-sync failed for user ${user.id}:`, error.message);
-        });
-    } catch (syncError) {
-      console.warn('Failed to initiate auto-sync:', syncError.message);
-    }
-
-    res.json({ success: true });
+    // Trigger auto-sync to Google services in the background AFTER response
+    setImmediate(() => {
+      try {
+        const GoogleService = require("../services/googleService");
+        GoogleService.syncAllUserTasks(user.id)
+          .then((result) => {
+            console.log(`Auto-sync status for user ${user.id}:`, result);
+          })
+          .catch((error) => {
+            console.warn(
+              `Auto-sync failed for user ${user.id}:`,
+              error.message
+            );
+          });
+      } catch (syncError) {
+        console.warn("Failed to initiate auto-sync:", syncError.message);
+      }
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
 const logoutUser = (req, res) => {
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "Strict" : "Lax",
-  });
+  res.clearCookie("token", buildCookieOptions());
   res.json({ success: true });
 };
 
@@ -182,7 +354,7 @@ const me = (req, res) => {
   if (!req.user) {
     return res.status(401).json({ message: "Not authenticated" });
   }
-  
+
   try {
     res.json({ user: req.user });
   } catch (err) {
@@ -190,9 +362,22 @@ const me = (req, res) => {
   }
 };
 
+// Logout user
+const logout = async (req, res) => {
+  try {
+    // Clear the HTTP-only cookie
+    res.clearCookie("token", buildCookieOptions());
+
+    res.json({ message: "Logged out successfully" });
+  } catch (error) {
+    console.error("Error in logout:", error);
+    res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 const changePassword = async (req, res) => {
   const { userId, oldPassword, newPassword, confirmPassword } = req.body;
-  
+
   if (!userId || !oldPassword || !newPassword || !confirmPassword) {
     return res.json({ success: false, message: "All fields are required." });
   }
@@ -204,7 +389,7 @@ const changePassword = async (req, res) => {
   }
 
   try {
-    const user = await User.findById(userId);
+    const user = await SUser.findByPk(userId);
     if (!user) {
       return res.json({ success: false, message: "User not found." });
     }
@@ -217,7 +402,10 @@ const changePassword = async (req, res) => {
       });
     }
 
-    await User.updatePassword(userId, newPassword);
+    await SUser.update(
+      { password_hash: await bcrypt.hash(newPassword, 10) },
+      { where: { id: userId } }
+    );
     res.json({ success: true });
   } catch (err) {
     res.json({ success: false, message: "Server error." });
@@ -227,13 +415,20 @@ const changePassword = async (req, res) => {
 const requestPasswordReset = async (req, res) => {
   const { email } = req.body;
   try {
-    const user = await User.findByEmail(email);
+    const user = await SUser.findOne({
+      where: { email },
+      attributes: ["id", "email"],
+    });
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    await PasswordResetToken.create(user.id, email, otp);
+    await SPasswordResetToken.create({
+      user_id: user.id,
+      token: otp,
+      expires_at: new Date(Date.now() + 10 * 60 * 1000),
+    });
     await sendOTPEmail(email, otp);
 
     res.json({ message: "OTP sent to your email" });
@@ -248,13 +443,16 @@ const verifyPasswordReset = async (req, res) => {
   otp = otp.toString().trim();
 
   try {
-    const token = await PasswordResetToken.findValidToken(email, otp);
+    const token = await SPasswordResetToken.findValidToken(email, otp);
     if (!token) {
       return res.status(400).json({ message: "Invalid or expired OTP" });
     }
 
-    await User.updatePassword(token.user_id, newPassword);
-    await PasswordResetToken.markAsUsed(token.id);
+    await SUser.update(
+      { password_hash: await bcrypt.hash(newPassword, 10) },
+      { where: { id: token.user_id } }
+    );
+    await SPasswordResetToken.destroy({ where: { id: token.id } });
 
     res.json({ message: "Password reset successful" });
   } catch (err) {
@@ -266,7 +464,7 @@ const verifyPasswordReset = async (req, res) => {
 const googleAuth = async (req, res) => {
   try {
     const authUrl = getAuthUrl();
-    res.json({ authUrl });
+    res.redirect(authUrl);
   } catch (err) {
     res.status(500).json({ message: "Error generating auth URL" });
   }
@@ -302,26 +500,41 @@ const googleCallback = async (req, res) => {
     if (!ALLOWED_DOMAINS.has(emailDomain)) {
       const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
       const errorMessage = encodeURIComponent("Email domain is not allowed");
-      return res.redirect(`${frontendUrl}/google-callback?error=${errorMessage}`);
+      return res.redirect(
+        `${frontendUrl}/google-callback?error=${errorMessage}`
+      );
     }
 
     // Check if user exists in our database
-    let user = await User.findByEmail(userInfo.data.email);
+    let user = await SUser.findOne({
+      where: { email: userInfo.data.email },
+      attributes: [
+        "id",
+        "email",
+        "first_name",
+        "last_name",
+        "employee_code",
+        "department_id",
+        "contact_no",
+        "location",
+      ],
+    });
 
     if (!user) {
       // Create new user if doesn't exist
       const [firstName, ...lastNameParts] = userInfo.data.name.split(" ");
       const lastName = lastNameParts.join(" ") || "";
+      const employee_code = `EMP${String(Date.now()).slice(-7)}`;
 
-      await User.create({
-        FirstName: firstName,
-        LastName: lastName,
+      user = await SUser.create({
+        employee_code,
+        first_name: firstName,
+        last_name: lastName,
         email: userInfo.data.email,
-        password: "google_oauth_user", // Placeholder password
+        password_hash: await bcrypt.hash("google_oauth_user", 10),
         department_id: null,
+        google_id: userInfo.data.id,
       });
-
-      user = await User.findByEmail(userInfo.data.email);
     }
 
     // Update Google tokens in database
@@ -329,27 +542,28 @@ const googleCallback = async (req, res) => {
       ? new Date(Date.now() + tokens.expires_in * 1000)
       : new Date(Date.now() + 3600 * 1000); // Default 1 hour if expires_in not provided
 
-    await User.updateGoogleTokens(
-      user.id,
-      tokens.access_token,
-      tokens.refresh_token,
-      expiresAt
+    await SUser.update(
+      {
+        google_id: userInfo.data.id,
+        google_access_token: tokens.access_token,
+        google_refresh_token: tokens.refresh_token,
+        google_token_expires_at: expiresAt,
+      },
+      { where: { id: user.id } }
     );
 
     // Generate JWT token
-    const token = jwt.sign(
+    const token = signToken(
       {
         userId: user.id,
-        EmpCode: user.EmpCode,
+        EmpCode: user.employee_code,
         email: user.email,
-        FirstName: user.FirstName,
-        LastName: user.LastName,
-        Role: user.Role,
-        Location: user.Location,
+        FirstName: user.first_name,
+        LastName: user.last_name,
+        Location: user.location,
         department_id: user.department_id,
-        ContactNo: user.ContactNo,
+        ContactNo: user.contact_no,
       },
-      JWT_SECRET,
       { expiresIn: "1h" }
     );
 
@@ -364,19 +578,27 @@ const googleCallback = async (req, res) => {
 
     // Trigger auto-sync to Google services in the background after successful OAuth
     try {
-      const GoogleService = require('../services/googleService');
+      const GoogleService = require("../services/googleService");
       // Run sync asynchronously without waiting for response
       GoogleService.syncAllUserTasks(user.id)
-        .then(result => {
+        .then((result) => {
           if (result.success && result.syncedCount > 0) {
-            console.log(`Auto-sync completed for user ${user.id} after Google OAuth: ${result.syncedCount} tasks synced`);
+            console.log(
+              `Auto-sync completed for user ${user.id} after Google OAuth: ${result.syncedCount} tasks synced`
+            );
           }
         })
-        .catch(error => {
-          console.warn(`Auto-sync failed for user ${user.id} after Google OAuth:`, error.message);
+        .catch((error) => {
+          console.warn(
+            `Auto-sync failed for user ${user.id} after Google OAuth:`,
+            error.message
+          );
         });
     } catch (syncError) {
-      console.warn('Failed to initiate auto-sync after Google OAuth:', syncError.message);
+      console.warn(
+        "Failed to initiate auto-sync after Google OAuth:",
+        syncError.message
+      );
     }
 
     res.redirect(`${frontendUrl}/google-callback?success=true`);
@@ -400,7 +622,14 @@ const disconnectGoogle = async (req, res) => {
     }
 
     // Clear Google tokens
-    await User.updateGoogleTokens(userId, null, null, null);
+    await SUser.update(
+      {
+        google_access_token: null,
+        google_refresh_token: null,
+        google_token_expires_at: null,
+      },
+      { where: { id: userId } }
+    );
     res.json({ message: "Google account disconnected successfully" });
   } catch (err) {
     res.status(500).json({ message: "Error disconnecting Google account" });
@@ -410,8 +639,17 @@ const disconnectGoogle = async (req, res) => {
 const getGoogleConnectionStatus = async (req, res) => {
   try {
     const { userId } = req.params;
-    const hasValidToken = await User.hasValidGoogleToken(userId);
-    res.json({ connected: !!hasValidToken });
+    const u = await SUser.findOne({
+      where: {
+        id: userId,
+        google_access_token: { [Op.ne]: null },
+        [Op.or]: [
+          { google_token_expires_at: null },
+          { google_token_expires_at: { [Op.gt]: new Date() } },
+        ],
+      },
+    });
+    res.json({ connected: !!u });
   } catch (err) {
     res
       .status(500)
@@ -422,11 +660,14 @@ const getGoogleConnectionStatus = async (req, res) => {
 module.exports = {
   getDepartments,
   getDepartmentById,
+  getDesignations,
+  getDesignationById,
   registerUser,
   createUser,
   loginUser,
   logoutUser,
   me,
+  logout,
   changePassword,
   requestPasswordReset,
   verifyPasswordReset,

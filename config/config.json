@@ -1,0 +1,16 @@
+{
+  "development": {
+    "username": "sa",
+    "password": "vmart@123",
+    "database": "tasks_mgmt_dev",
+    "host": "localhost",
+    "dialect": "mssql"
+  },
+  "production": {
+    "username": "sa",
+    "password": "vmart@123",
+    "database": "tasks_mgmt_prod",
+    "host": "localhost",
+    "dialect": "mssql"
+  }
+}

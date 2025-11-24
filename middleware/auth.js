@@ -1,6 +1,6 @@
 // Authentication middleware to validate JWT from cookie or Authorization header
 // Adds the decoded user payload to req.user on success
-const jwt = require("jsonwebtoken");
+const { verifyToken } = require("../utils/jwt");
 
 module.exports = (req, res, next) => {
   const authHeader = req.headers && req.headers.authorization;
@@ -12,16 +12,13 @@ module.exports = (req, res, next) => {
     return res.status(401).json({ message: "Not authenticated" });
   }
 
-  const JWT_SECRET = process.env.JWT_SECRET;
-  if (!JWT_SECRET) {
-    return res.status(500).json({ message: "Server misconfigured" });
-  }
-
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded;
+    const decoded = verifyToken(token);
+    // Ensure consistent user object structure
+    req.user = decoded.user || decoded;
     next();
   } catch (err) {
+    console.error("Auth middleware error:", err.message);
     return res.status(401).json({ message: "Invalid token" });
   }
 };

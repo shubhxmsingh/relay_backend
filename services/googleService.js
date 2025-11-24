@@ -1,6 +1,5 @@
 const { createGoogleAPIs, refreshAccessToken } = require("../config/google");
-const { User } = require("../models/userModel");
-const { Task } = require("../models/taskModels");
+const { User: SUser, Task: STask } = require("../models");
 
 // Encapsulates Google APIs interactions for Tasks, Calendar, and Gmail
 class GoogleService {
@@ -8,7 +7,7 @@ class GoogleService {
   static async createGoogleTask(userId, taskData) {
     try {
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -29,7 +28,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -61,8 +60,14 @@ class GoogleService {
       return googleTask.data.id;
     } catch (error) {
       // Don't log as error if it's just an authentication issue
-      if (error.message && error.message.includes('Google authentication expired')) {
-        console.warn("Google Task creation skipped - authentication expired:", error.message);
+      if (
+        error.message &&
+        error.message.includes("Google authentication expired")
+      ) {
+        console.warn(
+          "Google Task creation skipped - authentication expired:",
+          error.message
+        );
       } else {
         console.error("Error creating Google task:", error.message);
       }
@@ -74,7 +79,7 @@ class GoogleService {
   static async createGoogleCalendarEvent(userId, taskData) {
     try {
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -95,7 +100,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -141,8 +146,14 @@ class GoogleService {
       return calendarEvent.data.id;
     } catch (error) {
       // Don't log as error if it's just an authentication issue
-      if (error.message && error.message.includes('Google authentication expired')) {
-        console.warn("Google Calendar sync skipped - authentication expired:", error.message);
+      if (
+        error.message &&
+        error.message.includes("Google authentication expired")
+      ) {
+        console.warn(
+          "Google Calendar sync skipped - authentication expired:",
+          error.message
+        );
       } else {
         console.error("Error creating Google Calendar event:", error.message);
       }
@@ -154,7 +165,7 @@ class GoogleService {
   static async sendGmailNotification(userId, taskData, recipientEmail) {
     try {
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -175,7 +186,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -195,7 +206,7 @@ class GoogleService {
                       taskData.description || "No description provided"
                     }</p>
                     <p><strong>Type:</strong> ${
-                      taskData.TaskType || "Not specified"
+                      taskData.priority || taskData.TaskType || "Not specified"
                     }</p>
                     <p><strong>Project:</strong> ${
                       taskData.project || "Not specified"
@@ -209,8 +220,8 @@ class GoogleService {
                       taskData.status || "Pending"
                     }</p>
                     <br>
-                            <p>Please log in to your Karma platform to view and manage this task.</p>
-        <p>Best regards,<br>Karma Team</p>
+                            <p>Please log in to your RELAY platform to view and manage this task.</p>
+        <p>Best regards,<br>RELAY Team</p>
                 </div>
             `;
 
@@ -251,11 +262,11 @@ class GoogleService {
       };
 
       // Check if user has Google integration
-      const hasValidToken = await User.hasValidGoogleToken(assignedUserId);
+      const hasValidToken = await SUser.hasValidGoogleToken(assignedUserId);
 
       if (!hasValidToken) {
         // Let's also check if user has any Google tokens at all
-        const userTokens = await User.getGoogleTokens(assignedUserId);
+        const userTokens = await SUser.getGoogleTokens(assignedUserId);
 
         if (!userTokens?.google_access_token) {
           return results;
@@ -270,7 +281,10 @@ class GoogleService {
         );
       } catch (error) {
         // Don't log as error if it's just an authentication issue
-        if (error.message && error.message.includes('Google authentication expired')) {
+        if (
+          error.message &&
+          error.message.includes("Google authentication expired")
+        ) {
           console.warn("Google Task creation skipped - authentication expired");
         } else {
           console.error("Failed to create Google task:", error.message);
@@ -285,10 +299,18 @@ class GoogleService {
         );
       } catch (error) {
         // Don't log as error if it's just an authentication issue
-        if (error.message && error.message.includes('Google authentication expired')) {
-          console.warn("Google Calendar event creation skipped - authentication expired");
+        if (
+          error.message &&
+          error.message.includes("Google authentication expired")
+        ) {
+          console.warn(
+            "Google Calendar event creation skipped - authentication expired"
+          );
         } else {
-          console.error("Failed to create Google Calendar event:", error.message);
+          console.error(
+            "Failed to create Google Calendar event:",
+            error.message
+          );
         }
       }
 
@@ -305,8 +327,14 @@ class GoogleService {
       return results;
     } catch (error) {
       // Don't log as error if it's just an authentication issue
-      if (error.message && error.message.includes('Google authentication expired')) {
-        console.warn("Google sync skipped - authentication expired:", error.message);
+      if (
+        error.message &&
+        error.message.includes("Google authentication expired")
+      ) {
+        console.warn(
+          "Google sync skipped - authentication expired:",
+          error.message
+        );
       } else {
         console.error("Error syncing task to Google:", error.message);
       }
@@ -322,7 +350,7 @@ class GoogleService {
       }
 
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -343,7 +371,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -385,7 +413,7 @@ class GoogleService {
       }
 
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -406,7 +434,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -444,7 +472,7 @@ class GoogleService {
       }
 
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -465,7 +493,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -502,7 +530,10 @@ class GoogleService {
       } catch (updateError) {
         // Clear the invalid Google task ID from database
         try {
-          await Task.clearInvalidGoogleTaskId(taskId);
+          await STask.update(
+            { google_task_id: null },
+            { where: { google_task_id: taskId } }
+          );
         } catch (clearError) {
           console.error("Error clearing invalid Google task ID:", clearError);
         }
@@ -525,7 +556,7 @@ class GoogleService {
       }
 
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const userTokens = await SUser.getGoogleTokens(userId);
       if (!userTokens || !userTokens.google_access_token) {
         throw new Error("User not connected to Google");
       }
@@ -546,7 +577,7 @@ class GoogleService {
           ? new Date(Date.now() + refreshedTokens.expires_in * 1000)
           : new Date(Date.now() + 3600 * 1000); // Default 1 hour
 
-        await User.updateGoogleTokens(
+        await SUser.updateGoogleTokens(
           userId,
           refreshedTokens.access_token,
           userTokens.google_refresh_token,
@@ -600,26 +631,50 @@ class GoogleService {
   // Sync all existing tasks for a user to Google services
   static async syncAllUserTasks(userId) {
     try {
-      const Task = require('../models/taskModels').Task;
-      const User = require('../models/userModel').User;
-      
+      // Using Sequelize models already imported at top
+
       // Get user's Google tokens
-      const userTokens = await User.getGoogleTokens(userId);
+      const user = await SUser.findByPk(userId, {
+        attributes: [
+          "google_access_token",
+          "google_refresh_token",
+          "google_token_expires_at",
+        ],
+      });
+      const userTokens = user
+        ? {
+            google_access_token: user.google_access_token,
+            google_refresh_token: user.google_refresh_token,
+            google_token_expires_at: user.google_token_expires_at,
+          }
+        : null;
+
       if (!userTokens || !userTokens.google_access_token) {
         console.log(`User ${userId} not connected to Google - skipping sync`);
-        return { success: false, message: 'User not connected to Google' };
+        return { success: false, message: "User not connected to Google" };
       }
 
       // Get all tasks for this user that haven't been synced yet
-      const unsyncedTasks = await Task.getUnsyncedTasksByUserId(userId);
-      
+      const unsyncedTasks = await STask.findAll({
+        where: {
+          assigned_to: userId,
+          synced_to_google: false,
+        },
+      });
+
       if (unsyncedTasks.length === 0) {
         console.log(`No unsynced tasks found for user ${userId}`);
-        return { success: true, message: 'All tasks already synced', syncedCount: 0 };
+        return {
+          success: true,
+          message: "All tasks already synced",
+          syncedCount: 0,
+        };
       }
 
-      console.log(`Found ${unsyncedTasks.length} unsynced tasks for user ${userId}`);
-      
+      console.log(
+        `Found ${unsyncedTasks.length} unsynced tasks for user ${userId}`
+      );
+
       let syncedCount = 0;
       let failedCount = 0;
       const errors = [];
@@ -627,15 +682,20 @@ class GoogleService {
       // Sync each task
       for (const task of unsyncedTasks) {
         try {
-          const syncResults = await this.syncTaskToGoogle(task.id, task, userId);
-          
+          const syncResults = await this.syncTaskToGoogle(
+            task.id,
+            task,
+            userId
+          );
+
           if (syncResults.success) {
             // Update the task with Google sync status
-            await Task.updateGoogleSyncStatus(
-              task.id,
-              true,
-              syncResults.googleTaskId,
-              syncResults.googleEventId
+            await STask.update(
+              {
+                synced_to_google: true,
+                google_task_id: syncResults.googleTaskId,
+              },
+              { where: { id: task.id } }
             );
             syncedCount++;
             console.log(`Successfully synced task ${task.id} to Google`);
@@ -656,11 +716,10 @@ class GoogleService {
         message: `Synced ${syncedCount} tasks, ${failedCount} failed`,
         syncedCount,
         failedCount,
-        errors
+        errors,
       };
-
     } catch (error) {
-      console.error('Error syncing all user tasks:', error);
+      console.error("Error syncing all user tasks:", error);
       return { success: false, message: error.message };
     }
   }

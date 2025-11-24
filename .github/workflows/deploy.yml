@@ -19,7 +19,11 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
             echo "✅ SSH connection successful!"
+            echo "User logged in as:"
             whoami
+            echo "Home directory:"
+            echo $HOME
+
 
             # -----------------------------
             # Configuration
@@ -28,7 +32,7 @@ jobs:
             APP_ID=0
             BRANCH=main
 
-            echo "$secrets.EC2_USER"
+            echo "${{ secrets.EC2_USER }}"
 
             pwd
 

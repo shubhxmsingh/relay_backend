@@ -52,7 +52,12 @@ const YesNo = sequelize.define('YesNo', {
   frequency: {
     type: DataTypes.STRING,
     allowNull: false,
-    comment: 'Frequency (Daily, Weekly, Monthly, Quarterly, Yearly)',
+    comment: 'Frequency (Daily, Alternate, Weekly, Monthly, Quarterly, Yearly, Custom, Once)',
+  },
+  customDays: {
+    type: DataTypes.STRING,
+    allowNull: true,
+    comment: 'Comma separated weekday indexes for Custom frequency (0=Sunday)',
   },
   recurrenceGroupId: {
     type: DataTypes.UUID,

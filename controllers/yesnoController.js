@@ -2,10 +2,11 @@ const { YesNo } = require('../models');
 const { v4: uuidv4 } = require('uuid');
 const { Op } = require('sequelize');
 
-let isArchivedColumnEnsured = false;
+let checklistSchemaEnsured = false;
 
 const DEFAULT_CHECKLIST_TYPE = 'Checklist';
 const DEFAULT_CHECKLIST_LOCATION = 'HEAD OFFICE';
+const AUTO_RECURRING_LOOKAHEAD_DAYS = 7;
 
 const activeChecklistClause = [
   { isArchived: { [Op.is]: null } },
@@ -13,7 +14,7 @@ const activeChecklistClause = [
 ];
 
 async function ensureIsArchivedColumn() {
-  if (isArchivedColumnEnsured) {
+  if (checklistSchemaEnsured) {
     return true;
   }
 
@@ -33,10 +34,18 @@ async function ensureIsArchivedColumn() {
       });
     }
 
-    isArchivedColumnEnsured = true;
+    if (!definition.customDays) {
+      await queryInterface.addColumn(tableName, 'customDays', {
+        type: YesNo.sequelize.Sequelize.STRING,
+        allowNull: true,
+        comment: 'Comma separated weekday indexes for Custom frequency (0=Sunday)',
+      });
+    }
+
+    checklistSchemaEnsured = true;
     return true;
   } catch (error) {
-    console.error('Failed to ensure isArchived column on Yes/No table:', error.message);
+    console.error('Failed to ensure Yes/No schema columns:', error.message);
     return false;
   }
 }
@@ -44,6 +53,7 @@ async function ensureIsArchivedColumn() {
 const FREQUENCY_MAP = {
   daily: 'Daily',
   d: 'Daily',
+  "everyday": 'Daily',
   weekly: 'Weekly',
   w: 'Weekly',
   monthly: 'Monthly',
@@ -52,6 +62,15 @@ const FREQUENCY_MAP = {
   q: 'Quarterly',
   yearly: 'Yearly',
   y: 'Yearly',
+  alternate: 'Alternate',
+  'alternate-day': 'Alternate',
+  'alternate days': 'Alternate',
+  'alternate day': 'Alternate',
+  alt: 'Alternate',
+  a: 'Alternate',
+  custom: 'Custom',
+  'custom-weekly': 'Custom',
+  c: 'Custom',
   once: 'Once',
   o: 'Once',
 };
@@ -92,6 +111,178 @@ function isRecurringFrequency(frequency) {
   return key !== 'once' && key !== 'o';
 }
 
+const WEEKDAY_INDEX_LOOKUP = {
+  '0': 0,
+  sun: 0,
+  sunday: 0,
+  '1': 1,
+  mon: 1,
+  monday: 1,
+  '2': 2,
+  tue: 2,
+  tues: 2,
+  tuesday: 2,
+  '3': 3,
+  wed: 3,
+  weds: 3,
+  wednesday: 3,
+  '4': 4,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
+  '5': 5,
+  fri: 5,
+  friday: 5,
+  '6': 6,
+  sat: 6,
+  saturday: 6,
+};
+
+function toWeekdayIndex(value) {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 6) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed) {
+      return null;
+    }
+    if (Object.prototype.hasOwnProperty.call(WEEKDAY_INDEX_LOOKUP, trimmed)) {
+      return WEEKDAY_INDEX_LOOKUP[trimmed];
+    }
+    if (/^\d$/.test(trimmed)) {
+      const parsed = parseInt(trimmed, 10);
+      if (parsed >= 0 && parsed <= 6) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeSelectedDays(input) {
+  if (input == null) {
+    return [];
+  }
+
+  let values = [];
+
+  if (Array.isArray(input)) {
+    values = input.flatMap((item) => {
+      if (typeof item === 'string' && item.includes(',')) {
+        return item.split(',');
+      }
+      return [item];
+    });
+  } else if (typeof input === 'object') {
+    values = Object.keys(input).filter((key) => {
+      const value = input[key];
+      return value === true || value === 'true' || value === 1;
+    });
+  } else if (typeof input === 'string') {
+    values = input
+      .replace(/[\[\]]/g, '')
+      .split(/[,\s]+/)
+      .filter((token) => token.trim().length > 0);
+  } else if (typeof input === 'number' && Number.isFinite(input)) {
+    values = [input];
+  }
+
+  const normalized = new Set();
+  values.forEach((value) => {
+    const index = toWeekdayIndex(value);
+    if (index !== null) {
+      normalized.add(index);
+    }
+  });
+
+  return Array.from(normalized).sort((a, b) => a - b);
+}
+
+function serializeSelectedDays(values) {
+  const normalized = normalizeSelectedDays(values);
+  if (!normalized.length) {
+    return null;
+  }
+  return normalized.join(',');
+}
+
+function deserializeSelectedDays(value) {
+  if (value == null) {
+    return [];
+  }
+  if (Array.isArray(value)) {
+    return normalizeSelectedDays(value);
+  }
+  if (typeof value === 'string') {
+    return normalizeSelectedDays(value);
+  }
+  if (typeof value === 'number') {
+    return normalizeSelectedDays([value]);
+  }
+  if (typeof value === 'object') {
+    return normalizeSelectedDays(value);
+  }
+  return [];
+}
+
+function alignOccurrenceToSelectedDays(dateInput, selectedDayIndexes) {
+  const normalized = normalizeSelectedDays(selectedDayIndexes);
+  const base = startOfDay(dateInput || new Date());
+
+  if (!normalized.length) {
+    return base;
+  }
+
+  const currentDay = base.getDay();
+  if (normalized.includes(currentDay)) {
+    return base;
+  }
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const dayIndex = normalized[i];
+    if (dayIndex > currentDay) {
+      const next = new Date(base);
+      next.setDate(base.getDate() + (dayIndex - currentDay));
+      return startOfDay(next);
+    }
+  }
+
+  const wrap = new Date(base);
+  wrap.setDate(base.getDate() + ((7 - currentDay) + normalized[0]));
+  return startOfDay(wrap);
+}
+
+function getNextCustomOccurrenceDate(currentDate, selectedDayIndexes) {
+  const normalized = normalizeSelectedDays(selectedDayIndexes);
+  if (!normalized.length) {
+    return null;
+  }
+
+  const base = startOfDay(currentDate);
+  const currentDay = base.getDay();
+  let minDiff = null;
+
+  normalized.forEach((dayIndex) => {
+    let diff = (dayIndex - currentDay + 7) % 7;
+    if (diff === 0) {
+      diff = 7;
+    }
+    if (minDiff === null || diff < minDiff) {
+      minDiff = diff;
+    }
+  });
+
+  if (minDiff === null) {
+    return null;
+  }
+
+  const next = new Date(base);
+  next.setDate(base.getDate() + minDiff);
+  return startOfDay(next);
+}
+
 // Helper function: Calculate next occurrence date based on frequency
 function startOfDay(date) {
   const d = new Date(date);
@@ -103,7 +294,7 @@ function datesEqual(a, b) {
   return startOfDay(a).getTime() === startOfDay(b).getTime();
 }
 
-function getNextOccurrenceDate(currentDate, frequency) {
+function getNextOccurrenceDate(currentDate, frequency, selectedDayIndexes) {
   const canonicalFrequency = canonicalizeFrequency(frequency);
   if (!canonicalFrequency) {
     return null;
@@ -114,24 +305,28 @@ function getNextOccurrenceDate(currentDate, frequency) {
   switch (canonicalFrequency) {
     case 'Daily':
       next.setDate(next.getDate() + 1);
-      break;
+      return startOfDay(next);
+    case 'Alternate':
+      next.setDate(next.getDate() + 2);
+      return startOfDay(next);
     case 'Weekly':
       next.setDate(next.getDate() + 7);
-      break;
-    case 'Monthly':
+      return startOfDay(next);
+    case 'Monthly': {
       next.setMonth(next.getMonth() + 1);
-      break;
+      return startOfDay(next);
+    }
     case 'Quarterly':
       next.setMonth(next.getMonth() + 3);
-      break;
+      return startOfDay(next);
     case 'Yearly':
       next.setFullYear(next.getFullYear() + 1);
-      break;
+      return startOfDay(next);
+    case 'Custom':
+      return getNextCustomOccurrenceDate(next, selectedDayIndexes);
     default:
       return null;
   }
-
-  return startOfDay(next);
 }
 
 // Helper function: Create next recurring occurrence
@@ -146,6 +341,8 @@ async function createNextRecurrence(yesno) {
       return null;
     }
 
+    const selectedDayIndexes = deserializeSelectedDays(yesno.customDays);
+
     if (yesno.frequency !== canonicalFrequency) {
       try {
         await yesno.update({ frequency: canonicalFrequency });
@@ -157,7 +354,8 @@ async function createNextRecurrence(yesno) {
 
     const nextDate = getNextOccurrenceDate(
       yesno.executionDate || yesno.occurrenceDate || new Date(),
-      canonicalFrequency
+      canonicalFrequency,
+      selectedDayIndexes
     );
     
     if (!nextDate) {
@@ -189,6 +387,7 @@ async function createNextRecurrence(yesno) {
       frequency: canonicalFrequency,
       recurrenceGroupId,
       occurrenceDate: nextDate,
+      customDays: serializeSelectedDays(selectedDayIndexes),
       isRecurring: isRecurringFrequency(canonicalFrequency),
       planningStatus: 'pending', // Reset to pending for next cycle
       executionStatus: 'pending',
@@ -238,7 +437,7 @@ async function ensureRecurringOccurrences() {
 
     for (const item of recurringItems) {
       let groupId = item.recurrenceGroupId;
-      const normalizedOccurrence = item.occurrenceDate
+      const baseOccurrence = item.occurrenceDate
         ? startOfDay(item.occurrenceDate)
         : startOfDay(item.createdAt || new Date());
 
@@ -247,23 +446,41 @@ async function ensureRecurringOccurrences() {
         continue;
       }
 
-      const expectedRecurring = isRecurringFrequency(canonicalFrequency);
+      const selectedDayIndexes = deserializeSelectedDays(item.customDays);
+      const normalizedOccurrence = canonicalFrequency === 'Custom'
+        ? alignOccurrenceToSelectedDays(baseOccurrence, selectedDayIndexes)
+        : baseOccurrence;
 
-      if (
-        item.frequency !== canonicalFrequency ||
-        item.isRecurring !== expectedRecurring ||
-        !item.occurrenceDate ||
-        startOfDay(item.occurrenceDate).getTime() !== normalizedOccurrence.getTime()
-      ) {
+      const expectedRecurring = isRecurringFrequency(canonicalFrequency);
+      const serializedCustomDays = serializeSelectedDays(selectedDayIndexes);
+
+      const updates = {};
+
+      if (item.frequency !== canonicalFrequency) {
+        updates.frequency = canonicalFrequency;
+      }
+
+      if (item.isRecurring !== expectedRecurring) {
+        updates.isRecurring = expectedRecurring;
+      }
+
+      if (!item.occurrenceDate || startOfDay(item.occurrenceDate).getTime() !== normalizedOccurrence.getTime()) {
+        updates.occurrenceDate = normalizedOccurrence;
+      }
+
+      if ((item.customDays || null) !== (serializedCustomDays || null)) {
+        updates.customDays = serializedCustomDays;
+      }
+
+      if (Object.keys(updates).length) {
         try {
-          await item.update({
-            frequency: canonicalFrequency,
-            isRecurring: expectedRecurring,
-            occurrenceDate: normalizedOccurrence,
-          });
-          item.frequency = canonicalFrequency;
-          item.isRecurring = expectedRecurring;
-          item.occurrenceDate = normalizedOccurrence;
+          await item.update(updates);
+          item.frequency = updates.frequency || item.frequency;
+          item.isRecurring = updates.isRecurring ?? item.isRecurring;
+          item.occurrenceDate = updates.occurrenceDate || item.occurrenceDate;
+          if (Object.prototype.hasOwnProperty.call(updates, 'customDays')) {
+            item.customDays = updates.customDays;
+          }
         } catch (freqUpdateErr) {
           console.warn('Failed to normalize frequency on Yes/No row:', freqUpdateErr.message);
         }
@@ -297,6 +514,8 @@ async function ensureRecurringOccurrences() {
     }
 
     const today = startOfDay(new Date());
+    const lookaheadLimit = new Date(today);
+    lookaheadLimit.setDate(lookaheadLimit.getDate() + AUTO_RECURRING_LOOKAHEAD_DAYS);
 
     for (const [groupId, groupData] of groups.entries()) {
       const { active, archivedDates } = groupData;
@@ -328,6 +547,9 @@ async function ensureRecurringOccurrences() {
         continue;
       }
 
+      const templateSelectedDays = deserializeSelectedDays(template.customDays);
+      const serializedTemplateDays = serializeSelectedDays(templateSelectedDays);
+
       const recurrenceGroupKey = template.recurrenceGroupId;
       if (!recurrenceGroupKey) {
         continue;
@@ -351,25 +573,25 @@ async function ensureRecurringOccurrences() {
       let cursor;
 
       if (latestOccurrence) {
-        if (datesEqual(latestOccurrence, today)) {
-          continue;
-        }
-        cursor = getNextOccurrenceDate(latestOccurrence, frequency);
+        cursor = getNextOccurrenceDate(latestOccurrence, frequency, templateSelectedDays);
       } else {
-        cursor = startOfDay(template.occurrenceDate || template.createdAt || today);
+        const initialBase = startOfDay(template.occurrenceDate || template.createdAt || today);
+        cursor = frequency === 'Custom'
+          ? alignOccurrenceToSelectedDays(initialBase, templateSelectedDays)
+          : initialBase;
       }
 
-      while (cursor && cursor <= today) {
+      while (cursor && cursor <= lookaheadLimit) {
         const key = cursor.getTime();
 
         if (existingDates.has(key)) {
-          cursor = getNextOccurrenceDate(cursor, frequency);
+          cursor = getNextOccurrenceDate(cursor, frequency, templateSelectedDays);
           continue;
         }
 
         if (archivedDates.has(key)) {
           existingDates.add(key);
-          cursor = getNextOccurrenceDate(cursor, frequency);
+          cursor = getNextOccurrenceDate(cursor, frequency, templateSelectedDays);
           continue;
         }
 
@@ -382,7 +604,7 @@ async function ensureRecurringOccurrences() {
 
         if (alreadyExists) {
           existingDates.add(key);
-          cursor = getNextOccurrenceDate(cursor, frequency);
+          cursor = getNextOccurrenceDate(cursor, frequency, templateSelectedDays);
           continue;
         }
 
@@ -398,6 +620,7 @@ async function ensureRecurringOccurrences() {
           frequency,
           recurrenceGroupId: recurrenceGroupKey,
           occurrenceDate: new Date(cursor),
+          customDays: serializedTemplateDays,
           isRecurring: isRecurringFrequency(frequency),
           isArchived: false,
           planningStatus: 'pending',
@@ -417,9 +640,13 @@ async function ensureRecurringOccurrences() {
 
         existingDates.add(key);
 
-        const nextCursor = getNextOccurrenceDate(cursor, frequency);
+        const nextCursor = getNextOccurrenceDate(cursor, frequency, templateSelectedDays);
 
         if (!nextCursor) {
+          break;
+        }
+
+        if (nextCursor.getTime() === cursor.getTime()) {
           break;
         }
         cursor = nextCursor;
@@ -635,6 +862,8 @@ exports.create = async (req, res) => {
     frequency,
     occurrenceDate,
     recurrenceGroupId,
+    selectedDays,
+    customDays,
   } = req.body || {};
 
   const userId = resolveUserId(req);
@@ -661,38 +890,57 @@ exports.create = async (req, res) => {
     });
   }
 
-  try {
-    const canonicalFrequency = canonicalizeFrequency(frequency);
-    if (!canonicalFrequency) {
-      return res.status(400).json({
-        success: false,
-        message: `Invalid frequency value: ${frequency}`,
-      });
-    }
-
-    const normalizedOccurrence = occurrenceDate
-      ? startOfDay(occurrenceDate)
-      : startOfDay(new Date());
-
-    const recurrenceGroupValue = canonicalFrequency === 'Once' ? null : (recurrenceGroupId || uuidv4());
-
-    const effectiveType = (typeof type === 'string' && type.trim()) || DEFAULT_CHECKLIST_TYPE;
-    const effectiveLocation = (typeof location === 'string' && location.trim()) || DEFAULT_CHECKLIST_LOCATION;
-
-    const yesno = await YesNo.create({
-      userId,
-      name,
-      type: effectiveType,
-      location: effectiveLocation,
-      department,
-      kra,
-      description,
-      budgetQty,
-      frequency: canonicalFrequency,
-      occurrenceDate: normalizedOccurrence,
-      recurrenceGroupId: recurrenceGroupValue,
-      isRecurring: isRecurringFrequency(canonicalFrequency),
+  const canonicalFrequency = canonicalizeFrequency(frequency);
+  if (!canonicalFrequency) {
+    return res.status(400).json({
+      success: false,
+      message: `Invalid frequency value: ${frequency}`,
     });
+  }
+
+  const effectiveType = (typeof type === 'string' && type.trim()) || DEFAULT_CHECKLIST_TYPE;
+  const effectiveLocation = (typeof location === 'string' && location.trim()) || DEFAULT_CHECKLIST_LOCATION;
+
+  const selectedDayIndexes = canonicalFrequency === 'Custom'
+    ? normalizeSelectedDays(selectedDays || customDays)
+    : [];
+
+  if (canonicalFrequency === 'Custom' && !selectedDayIndexes.length) {
+    return res.status(400).json({
+      success: false,
+      message: 'Select at least one weekday for Custom frequency',
+    });
+  }
+
+  const serializedCustomDays = serializeSelectedDays(selectedDayIndexes);
+
+  const rawOccurrence = occurrenceDate ? new Date(occurrenceDate) : new Date();
+  const safeOccurrence = Number.isNaN(rawOccurrence.getTime()) ? new Date() : rawOccurrence;
+  const baseOccurrence = startOfDay(safeOccurrence);
+  const normalizedOccurrence = canonicalFrequency === 'Custom'
+    ? alignOccurrenceToSelectedDays(baseOccurrence, selectedDayIndexes)
+    : baseOccurrence;
+
+  const recurrenceGroupValue = canonicalFrequency === 'Once' ? null : (recurrenceGroupId || uuidv4());
+
+  const payload = {
+    userId,
+    name,
+    type: effectiveType,
+    location: effectiveLocation,
+    department,
+    kra,
+    description,
+    budgetQty,
+    frequency: canonicalFrequency,
+    occurrenceDate: normalizedOccurrence,
+    recurrenceGroupId: recurrenceGroupValue,
+    customDays: serializedCustomDays,
+    isRecurring: isRecurringFrequency(canonicalFrequency),
+  };
+
+  try {
+    const yesno = await YesNo.create(payload);
 
     res.status(201).json({
       success: true,
@@ -709,13 +957,14 @@ exports.create = async (req, res) => {
         id: Math.floor(Math.random() * 10000),
         userId,
         name,
-  type: effectiveType,
-  location: effectiveLocation,
+        type: effectiveType,
+        location: effectiveLocation,
         department,
         kra,
         description,
         budgetQty,
-        frequency,
+        frequency: canonicalFrequency,
+        customDays: serializedCustomDays,
         createdAt: new Date(),
         updatedAt: new Date(),
       },
@@ -811,7 +1060,116 @@ exports.update = async (req, res) => {
       });
     }
 
-    await yesno.update(req.body);
+    const body = req.body || {};
+    const updates = { ...body };
+
+    delete updates.selectedDays;
+
+    let selectedDayIndexes = null;
+    let canonicalFrequencyOverride = null;
+
+    if (Object.prototype.hasOwnProperty.call(body, 'frequency')) {
+      const canonicalFrequency = canonicalizeFrequency(body.frequency);
+      if (!canonicalFrequency) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid frequency value: ${body.frequency}`,
+        });
+      }
+
+      canonicalFrequencyOverride = canonicalFrequency;
+      updates.frequency = canonicalFrequency;
+      updates.isRecurring = isRecurringFrequency(canonicalFrequency);
+
+      if (canonicalFrequency === 'Once') {
+        updates.recurrenceGroupId = null;
+      } else if (!yesno.recurrenceGroupId && !updates.recurrenceGroupId) {
+        updates.recurrenceGroupId = uuidv4();
+      }
+
+      selectedDayIndexes = canonicalFrequency === 'Custom'
+        ? normalizeSelectedDays(body.selectedDays || body.customDays || yesno.customDays)
+        : [];
+
+      if (canonicalFrequency === 'Custom' && !selectedDayIndexes.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'Select at least one weekday for Custom frequency',
+        });
+      }
+
+      updates.customDays = canonicalFrequency === 'Custom'
+        ? serializeSelectedDays(selectedDayIndexes)
+        : null;
+    } else if (
+      Object.prototype.hasOwnProperty.call(body, 'selectedDays') ||
+      Object.prototype.hasOwnProperty.call(body, 'customDays')
+    ) {
+      const currentFrequency = canonicalizeFrequency(yesno.frequency);
+      if (currentFrequency !== 'Custom') {
+        return res.status(400).json({
+          success: false,
+          message: 'Custom days can only be set when frequency is Custom',
+        });
+      }
+
+      selectedDayIndexes = normalizeSelectedDays(body.selectedDays || body.customDays);
+      if (!selectedDayIndexes.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'Select at least one weekday for Custom frequency',
+        });
+      }
+
+      updates.customDays = serializeSelectedDays(selectedDayIndexes);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(updates, 'occurrenceDate')) {
+      const coerced = new Date(updates.occurrenceDate);
+      if (Number.isNaN(coerced.getTime())) {
+        delete updates.occurrenceDate;
+      } else {
+        updates.occurrenceDate = startOfDay(coerced);
+      }
+    }
+
+    const effectiveFrequency = canonicalizeFrequency(
+      canonicalFrequencyOverride || updates.frequency || yesno.frequency
+    );
+
+    if (effectiveFrequency === 'Custom') {
+      const daysForAlignment = normalizeSelectedDays(
+        selectedDayIndexes || updates.customDays || yesno.customDays
+      );
+      if (!daysForAlignment.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'Select at least one weekday for Custom frequency',
+        });
+      }
+
+      const baseOccurrence = updates.occurrenceDate || yesno.occurrenceDate || new Date();
+      updates.occurrenceDate = alignOccurrenceToSelectedDays(baseOccurrence, daysForAlignment);
+      updates.customDays = serializeSelectedDays(daysForAlignment);
+    } else if (Object.prototype.hasOwnProperty.call(updates, 'customDays')) {
+      updates.customDays = null;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(updates, 'occurrenceDate') && updates.occurrenceDate) {
+      updates.occurrenceDate = startOfDay(updates.occurrenceDate);
+    }
+
+    if (updates.isRecurring && !(updates.recurrenceGroupId || yesno.recurrenceGroupId)) {
+      updates.recurrenceGroupId = uuidv4();
+    }
+
+    Object.keys(updates).forEach((key) => {
+      if (updates[key] === undefined) {
+        delete updates[key];
+      }
+    });
+
+    await yesno.update(updates);
 
     res.status(200).json({
       success: true,
@@ -1090,7 +1448,19 @@ exports.bulkUpload = async (req, res) => {
         if (!canonicalFrequency) {
           errors.push({
             row: rowNumber,
-            error: `Invalid frequency: ${row.frequency}. Must be one of Daily, Weekly, Monthly, Quarterly, Yearly, Once`,
+            error: `Invalid frequency: ${row.frequency}. Must be one of Daily, Alternate, Weekly, Monthly, Quarterly, Yearly, Once, Custom`,
+          });
+          continue;
+        }
+
+        const selectedDayIndexes = canonicalFrequency === 'Custom'
+          ? normalizeSelectedDays(row.selectedDays || row.customDays || row.days || row.weekdays)
+          : [];
+
+        if (canonicalFrequency === 'Custom' && !selectedDayIndexes.length) {
+          errors.push({
+            row: rowNumber,
+            error: 'Custom frequency rows must include at least one weekday (e.g., Mon,Wed)',
           });
           continue;
         }
@@ -1113,6 +1483,13 @@ exports.bulkUpload = async (req, res) => {
           occurrenceDateValue = new Date();
         }
 
+        const normalizedOccurrence = startOfDay(occurrenceDateValue);
+        const occurrenceForStorage = canonicalFrequency === 'Custom'
+          ? alignOccurrenceToSelectedDays(normalizedOccurrence, selectedDayIndexes)
+          : normalizedOccurrence;
+
+        const serializedCustomDays = serializeSelectedDays(selectedDayIndexes);
+
         // Create Yes/No item
         const yesno = await YesNo.create({
           userId,
@@ -1125,7 +1502,8 @@ exports.bulkUpload = async (req, res) => {
           budgetQty: row.budgetQty ? parseFloat(row.budgetQty) : null,
           frequency: canonicalFrequency,
           recurrenceGroupId: recurrenceGroupValue,
-          occurrenceDate: startOfDay(occurrenceDateValue),
+          occurrenceDate: occurrenceForStorage,
+          customDays: serializedCustomDays,
           isRecurring: isRecurringFrequency(canonicalFrequency),
         });
 

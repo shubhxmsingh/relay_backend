@@ -331,6 +331,27 @@ const normalizeDateInput = (value) => {
     }
   }
 
+  const digitsOnly = dateOnly.replace(/\D/g, "");
+  if (digitsOnly.length >= 6) {
+    const normalizedDigits = digitsOnly.length === 7 ? `0${digitsOnly}` : digitsOnly;
+    if (normalizedDigits.length === 8) {
+      const yearPart = normalizedDigits.slice(-4);
+      const monthFirst = normalizedDigits.slice(0, 2);
+      const dayFromMonthFirst = normalizedDigits.slice(2, 4);
+      const isoMonthFirst = toIsoDate(yearPart, monthFirst, dayFromMonthFirst);
+      if (isoMonthFirst) {
+        return isoMonthFirst;
+      }
+
+      const dayFirst = normalizedDigits.slice(0, 2);
+      const monthFromDayFirst = normalizedDigits.slice(2, 4);
+      const isoDayFirst = toIsoDate(yearPart, monthFromDayFirst, dayFirst);
+      if (isoDayFirst) {
+        return isoDayFirst;
+      }
+    }
+  }
+
   const compactDayFirst = dateOnly.match(/^([0-3]?\d)([0-1]?\d)(\d{2,4})$/);
   if (compactDayFirst) {
     let [, dd, mm, yy] = compactDayFirst;

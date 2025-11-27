@@ -24,6 +24,17 @@ jobs:
             echo "Home directory:"
             echo $HOME
 
+            # -----------------------------
+            # Load NVM (required for npm, npx, pm2)
+            # -----------------------------
+            export NVM_DIR="$HOME/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+            [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+
+            echo "Node version:"
+            node -v
+            echo "NPM version:"
+            npm -v
 
             # -----------------------------
             # Configuration

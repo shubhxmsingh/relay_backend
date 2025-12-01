@@ -329,6 +329,19 @@ function getNextOccurrenceDate(currentDate, frequency, selectedDayIndexes) {
   }
 }
 
+function getLookaheadDaysForFrequency(frequency) {
+  const canonical = canonicalizeFrequency(frequency);
+  if (!canonical) {
+    return 0;
+  }
+
+  if (canonical === 'Custom') {
+    return AUTO_RECURRING_LOOKAHEAD_DAYS;
+  }
+
+  return 0;
+}
+
 // Helper function: Create next recurring occurrence
 async function createNextRecurrence(yesno) {
   try {
@@ -514,8 +527,6 @@ async function ensureRecurringOccurrences() {
     }
 
     const today = startOfDay(new Date());
-    const lookaheadLimit = new Date(today);
-    lookaheadLimit.setDate(lookaheadLimit.getDate() + AUTO_RECURRING_LOOKAHEAD_DAYS);
 
     for (const [groupId, groupData] of groups.entries()) {
       const { active, archivedDates } = groupData;
@@ -549,6 +560,10 @@ async function ensureRecurringOccurrences() {
 
       const templateSelectedDays = deserializeSelectedDays(template.customDays);
       const serializedTemplateDays = serializeSelectedDays(templateSelectedDays);
+
+  const lookaheadLimit = new Date(today);
+  const lookaheadDays = getLookaheadDaysForFrequency(frequency);
+  lookaheadLimit.setDate(lookaheadLimit.getDate() + lookaheadDays);
 
       const recurrenceGroupKey = template.recurrenceGroupId;
       if (!recurrenceGroupKey) {

@@ -55,6 +55,28 @@ const Task = sequelize.define('Task', {
   google_task_id: { type: DataTypes.STRING, allowNull: true },
   google_event_id: { type: DataTypes.STRING, allowNull: true },
   statusRemark: { type: DataTypes.TEXT, allowNull: true },
+  delegated_by: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'users', key: 'id' },
+    onUpdate: 'CASCADE',
+    onDelete: 'SET NULL',
+  },
+  delegated_to: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'users', key: 'id' },
+    onUpdate: 'CASCADE',
+    onDelete: 'SET NULL',
+  },
+  delegated_at: {
+    type: DataTypes.DATE,
+    allowNull: true,
+  },
+  delegation_note: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+  },
   created_at: {
     type: DataTypes.DATE,
     allowNull: false,
@@ -90,6 +112,9 @@ const Task = sequelize.define('Task', {
     { fields: ['due_date'] },
     { fields: ['start_date'] },
     { fields: ['group_id'] },
+    { fields: ['delegated_by'] },
+    { fields: ['delegated_to'] },
+    { fields: ['delegated_at'] },
   ],
 });
 module.exports = Task;

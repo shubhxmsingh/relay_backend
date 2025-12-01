@@ -15,6 +15,7 @@ const TaskAction = require("./TaskAction");
 const TaskCollaborator = require("./TaskCollaborator");
 const YesNo = require("./YesNo");
 const TaskActionAttachment = require("./TaskActionAttachment");
+const TaskDelegation = require("./TaskDelegation");
 
 // Associations
 User.belongsTo(Department, { foreignKey: "department_id", as: "department" });
@@ -26,6 +27,8 @@ User.belongsTo(Designation, {
 });
 Task.belongsTo(User, { foreignKey: "assigned_by", as: "givenBy" });
 Task.belongsTo(User, { foreignKey: "assigned_to", as: "assignee" });
+Task.belongsTo(User, { foreignKey: "delegated_by", as: "delegator" });
+Task.belongsTo(User, { foreignKey: "delegated_to", as: "delegatee" });
 Task.belongsTo(Project, { foreignKey: "project_id", as: "project" });
 Project.belongsTo(User, { foreignKey: "created_by", as: "creator" });
 // Task actions
@@ -41,6 +44,13 @@ TaskActionAttachment.belongsTo(TaskAction, {
   foreignKey: "task_action_id",
   as: "action",
 });
+
+TaskDelegation.belongsTo(Task, { foreignKey: "task_id", as: "task" });
+TaskDelegation.belongsTo(User, { foreignKey: "delegated_by", as: "delegator" });
+TaskDelegation.belongsTo(User, { foreignKey: "delegated_to", as: "delegatee" });
+Task.hasMany(TaskDelegation, { foreignKey: "task_id", as: "delegations" });
+User.hasMany(TaskDelegation, { foreignKey: "delegated_by", as: "delegatedTasks" });
+User.hasMany(TaskDelegation, { foreignKey: "delegated_to", as: "receivedDelegations" });
 
 // Task collaborators
 TaskCollaborator.belongsTo(Task, { foreignKey: "task_id", as: "task" });
@@ -123,5 +133,6 @@ module.exports = {
   TaskAction,
   TaskActionAttachment,
   TaskCollaborator,
+  TaskDelegation,
   YesNo,
 };

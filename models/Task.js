@@ -1,4 +1,4 @@
-const { DataTypes, Sequelize } = require('sequelize');
+const { DataTypes } = require('sequelize');
 const sequelize = require("../config/sequelize")
 
 const Task = sequelize.define('Task', {
@@ -98,6 +98,14 @@ const Task = sequelize.define('Task', {
     onUpdate: 'CASCADE',
     onDelete: 'SET NULL',
     comment: 'Group ID if this task is assigned to multiple users',
+  },
+  delegation_parent_id: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'tasks', key: 'id' },
+    onUpdate: 'CASCADE',
+    onDelete: 'SET NULL',
+    comment: 'Parent task when created via delegation',
   },
 }, {
   tableName: 'tasks',

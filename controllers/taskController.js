@@ -2323,6 +2323,41 @@ const updateTask = async (req, res) => {
       ? delegateTo
       : null;
 
+  // Parse delegationQueue from request body
+  const rawDelegationQueueInput =
+    req.body?.delegationQueue !== undefined
+      ? req.body.delegationQueue
+      : req.body?.delegation_queue !== undefined
+      ? req.body.delegation_queue
+      : null;
+  
+  let delegationQueueDraft = [];
+  if (rawDelegationQueueInput !== null && rawDelegationQueueInput !== undefined) {
+    if (Array.isArray(rawDelegationQueueInput)) {
+      delegationQueueDraft = rawDelegationQueueInput;
+    } else if (
+      typeof rawDelegationQueueInput === "string" &&
+      rawDelegationQueueInput.trim().length > 0
+    ) {
+      try {
+        const parsed = JSON.parse(rawDelegationQueueInput.trim());
+        if (Array.isArray(parsed)) {
+          delegationQueueDraft = parsed;
+        }
+      } catch (queueParseError) {
+        console.error("[DELEGATION] JSON parse error:", queueParseError.message);
+        return res
+          .status(400)
+          .json({ error: "Invalid delegation queue payload" });
+      }
+    } else if (typeof rawDelegationQueueInput === "object") {
+      delegationQueueDraft = [rawDelegationQueueInput];
+    }
+  }
+  console.log("[DELEGATION] delegationQueueDraft:", JSON.stringify(delegationQueueDraft, null, 2));
+
+  let normalizedQueue = [];
+
   // Validate statusRemark length (max 2000 characters)
   if (statusRemark && statusRemark.length > 2000) {
     return res

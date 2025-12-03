@@ -1594,7 +1594,11 @@ const displayMyTask = async (req, res) => {
   try {
     const whereClause = userId
       ? {
-          [Op.or]: [{ assigned_to: userId }, { delegated_by: userId }],
+          [Op.or]: [
+            { assigned_to: userId },
+            { delegated_by: userId },
+            { delegated_to: userId },
+          ],
         }
       : {};
 
@@ -1982,7 +1986,7 @@ const getTaskById = async (req, res) => {
   const viewerId = req.user?.userId ? String(req.user.userId) : null;
 
   try {
-    // Fetch task with actions
+    // Fetch task with actions and delegation children
     const task = await STask.findByPk(taskId, {
       include: [
         {
@@ -2049,6 +2053,17 @@ const getTaskById = async (req, res) => {
             {
               model: SUser,
               as: "delegatee",
+              attributes: ["id", "first_name", "last_name", "email"],
+            },
+          ],
+        },
+        {
+          model: STask,
+          as: "delegatedChildren",
+          include: [
+            {
+              model: SUser,
+              as: "assignee",
               attributes: ["id", "first_name", "last_name", "email"],
             },
           ],
@@ -2239,6 +2254,28 @@ const getTaskById = async (req, res) => {
     const assigneeLast = taskJson.assignee?.last_name || null;
     const givenByFirst = taskJson.givenBy?.first_name || null;
     const givenByLast = taskJson.givenBy?.last_name || null;
+
+    // Process delegation children
+    const delegationChildrenPlain = Array.isArray(taskJson.delegatedChildren)
+      ? taskJson.delegatedChildren.map((child) => ({
+          id: child.id,
+          title: child.title,
+          description: child.description,
+          status: child.status,
+          due_date: child.due_date,
+          start_date: child.start_date,
+          created_at: child.created_at,
+          assigned_to: child.assigned_to,
+          assignee: child.assignee
+            ? {
+                id: child.assignee.id,
+                first_name: child.assignee.first_name,
+                last_name: child.assignee.last_name,
+                email: child.assignee.email,
+              }
+            : null,
+        }))
+      : [];
 
     const responsePrimaryTask = { ...primaryTask };
     delete responsePrimaryTask.delegationChildrenMeta;

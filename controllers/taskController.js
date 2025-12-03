@@ -534,29 +534,30 @@ const buildUserDisplayName = (user) => {
 };
 
 const mapTimelineEvents = (taskData) => {
-  const assignerName = buildUserDisplayName(taskData.givenBy) || "System";
-  const timeline = [];
+  try {
+    const assignerName = buildUserDisplayName(taskData?.givenBy) || "System";
+    const timeline = [];
 
-  if (taskData.created_at) {
-    timeline.push({
-      id: `assigned-${taskData.id}`,
-      status: "Assigned",
-      remark: null,
-      createdAt: taskData.created_at,
-      createdBy: assignerName,
-    });
-  }
+    if (taskData?.created_at) {
+      timeline.push({
+        id: `assigned-${taskData.id}`,
+        status: "Assigned",
+        remark: null,
+        createdAt: taskData.created_at,
+        createdBy: assignerName,
+      });
+    }
 
-  const rawDelegations = Array.isArray(taskData.delegations)
-    ? taskData.delegations
-    : [];
-  const sortedDelegations = rawDelegations
-    .slice()
-    .sort((a, b) => {
-      const aDate = new Date(a.activated_at || 0);
-      const bDate = new Date(b.activated_at || 0);
-      return aDate - bDate;
-    });
+    const rawDelegations = Array.isArray(taskData?.delegations)
+      ? taskData.delegations
+      : [];
+    const sortedDelegations = rawDelegations
+      .slice()
+      .sort((a, b) => {
+        const aDate = new Date(a.activated_at || 0);
+        const bDate = new Date(b.activated_at || 0);
+        return aDate - bDate;
+      });
 
   sortedDelegations.forEach((delegation) => {
     const delegatorName =
@@ -619,6 +620,10 @@ const mapTimelineEvents = (taskData) => {
     const bDate = new Date(b.createdAt || 0);
     return aDate - bDate;
   });
+  } catch (err) {
+    console.error("Error in mapTimelineEvents:", err?.message);
+    return [];
+  }
 };
 
 const formatTaskForViewer = (taskData, viewerId, context = {}) => {

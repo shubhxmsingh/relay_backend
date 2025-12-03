@@ -475,7 +475,11 @@ const deleteAttachmentFile = (fileName) => {
   });
 };
 
-const cleanupAttachmentIfOrphaned = async (fileName, excludeTaskId = null) => {
+const cleanupAttachmentIfOrphaned = async (
+  fileName,
+  excludeTaskId = null,
+  transaction = null
+) => {
   if (!fileName) return;
   const safeName = path.basename(fileName);
   if (safeName !== fileName) return;
@@ -486,7 +490,11 @@ const cleanupAttachmentIfOrphaned = async (fileName, excludeTaskId = null) => {
   }
 
   try {
-    const remaining = await STask.count({ where });
+    const countOptions = { where };
+    if (transaction) {
+      countOptions.transaction = transaction;
+    }
+    const remaining = await STask.count(countOptions);
     if (remaining === 0) {
       deleteAttachmentFile(safeName);
     }
@@ -693,31 +701,47 @@ const formatTaskForViewer = (taskData, viewerId, context = {}) => {
 
 // Backward-compat shim to reuse existing function names via Sequelize
 const Task = {
-  async create(data) {
-    const row = await STask.create(data);
+  async create(data, options = {}) {
+    const row = await STask.create(data, options);
     return row.id;
   },
-  async getTaskById(id) {
-    return await STask.findByPk(id);
+  async getTaskById(id, options = {}) {
+    return await STask.findByPk(id, options);
   },
-  async updateTask(id, data) {
-    await STask.update(data, { where: { id } });
+  async updateTask(id, data, options = {}) {
+    const updateOptions = { where: { id } };
+    if (options.transaction) {
+      updateOptions.transaction = options.transaction;
+    }
+    await STask.update(data, updateOptions);
   },
-  async deleteTask(id) {
-    await STask.destroy({ where: { id } });
+  async deleteTask(id, options = {}) {
+    const destroyOptions = { where: { id } };
+    if (options.transaction) {
+      destroyOptions.transaction = options.transaction;
+    }
+    await STask.destroy(destroyOptions);
   },
-  async updateGoogleSyncStatus(id, synced, googleTaskId, googleEventId) {
+  async updateGoogleSyncStatus(id, synced, googleTaskId, googleEventId, options = {}) {
+    const updateOptions = { where: { id } };
+    if (options.transaction) {
+      updateOptions.transaction = options.transaction;
+    }
     await STask.update(
       {
         synced_to_google: !!synced,
         google_task_id: googleTaskId || null,
         google_event_id: googleEventId || null,
       },
-      { where: { id } }
+      updateOptions
     );
   },
-  async clearInvalidGoogleTaskId(id) {
-    await STask.update({ google_task_id: null }, { where: { id } });
+  async clearInvalidGoogleTaskId(id, options = {}) {
+    const updateOptions = { where: { id } };
+    if (options.transaction) {
+      updateOptions.transaction = options.transaction;
+    }
+    await STask.update({ google_task_id: null }, updateOptions);
   },
   async showData(userId = null) {
     const where = userId ? { assigned_by: userId } : {};
@@ -2216,10 +2240,14 @@ const getTaskById = async (req, res) => {
     const givenByFirst = taskJson.givenBy?.first_name || null;
     const givenByLast = taskJson.givenBy?.last_name || null;
 
+    const responsePrimaryTask = { ...primaryTask };
+    delete responsePrimaryTask.delegationChildrenMeta;
+
     res.json({
       ...primaryTask,
       actions,
       assignees,
+      delegationChildren: delegationChildrenPlain,
       assignee_email: taskJson.assignee?.email || null,
       assignee_name: buildUserDisplayName(taskJson.assignee),
       given_by_email: taskJson.givenBy?.email || null,
@@ -2294,6 +2322,41 @@ const updateTask = async (req, res) => {
       : delegateTo !== undefined && delegateTo !== null
       ? delegateTo
       : null;
+
+  // Parse delegationQueue from request body
+  const rawDelegationQueueInput =
+    req.body?.delegationQueue !== undefined
+      ? req.body.delegationQueue
+      : req.body?.delegation_queue !== undefined
+      ? req.body.delegation_queue
+      : null;
+  
+  let delegationQueueDraft = [];
+  if (rawDelegationQueueInput !== null && rawDelegationQueueInput !== undefined) {
+    if (Array.isArray(rawDelegationQueueInput)) {
+      delegationQueueDraft = rawDelegationQueueInput;
+    } else if (
+      typeof rawDelegationQueueInput === "string" &&
+      rawDelegationQueueInput.trim().length > 0
+    ) {
+      try {
+        const parsed = JSON.parse(rawDelegationQueueInput.trim());
+        if (Array.isArray(parsed)) {
+          delegationQueueDraft = parsed;
+        }
+      } catch (queueParseError) {
+        console.error("[DELEGATION] JSON parse error:", queueParseError.message);
+        return res
+          .status(400)
+          .json({ error: "Invalid delegation queue payload" });
+      }
+    } else if (typeof rawDelegationQueueInput === "object") {
+      delegationQueueDraft = [rawDelegationQueueInput];
+    }
+  }
+  console.log("[DELEGATION] delegationQueueDraft:", JSON.stringify(delegationQueueDraft, null, 2));
+
+  let normalizedQueue = [];
 
   // Validate statusRemark length (max 2000 characters)
   if (statusRemark && statusRemark.length > 2000) {
@@ -2387,6 +2450,7 @@ const updateTask = async (req, res) => {
     }
 
     const existingDueDateSql = normalizeToSqlDate(currentTask.due_date);
+    const existingStartDateSql = normalizeToSqlDate(currentTask.start_date);
 
     const convertAssigneeId = (raw) => {
       if (raw === null || raw === undefined) return null;
@@ -2396,6 +2460,56 @@ const updateTask = async (req, res) => {
       }
       return String(raw).trim();
     };
+
+    normalizedQueue = Array.isArray(delegationQueueDraft)
+      ? delegationQueueDraft
+          .map((entry, index) => {
+            if (!entry) {
+              return null;
+            }
+            const rawTarget =
+              entry.delegate_to ??
+              entry.delegateTo ??
+              entry.userId ??
+              entry.user_id ??
+              entry.assigneeId ??
+              entry.value ??
+              null;
+            const delegateId = convertAssigneeId(rawTarget);
+            if (delegateId === null || delegateId === undefined) {
+              return null;
+            }
+            const titleValue =
+              typeof entry.taskName === "string"
+                ? entry.taskName.trim()
+                : typeof entry.title === "string"
+                ? entry.title.trim()
+                : "";
+            const descriptionValue =
+              typeof entry.description === "string"
+                ? entry.description.trim()
+                : typeof entry.remark === "string"
+                ? entry.remark.trim()
+                : "";
+            const labelValue =
+              typeof entry.delegateLabel === "string"
+                ? entry.delegateLabel.trim()
+                : null;
+            const emailValue =
+              typeof entry.delegateEmail === "string"
+                ? entry.delegateEmail.trim()
+                : null;
+            return {
+              index,
+              delegate_to: delegateId,
+              title: titleValue || null,
+              description: descriptionValue || null,
+              label: labelValue,
+              email: emailValue,
+            };
+          })
+          .filter(Boolean)
+      : [];
 
     const requestedAssigneeIds = normalizeAssigneeIdList(assignees)
       .map((id) => convertAssigneeId(id))
@@ -2676,6 +2790,283 @@ const updateTask = async (req, res) => {
         }
       }
 
+      if (isDelegationStatus && normalizedQueue.length > 0) {
+        const baseDueDate = dueDateProvided
+          ? normalizedDueDateForUpdate
+          : existingDueDateSql;
+        const baseStartDate = startDateProvided
+          ? normalizedStartDateForUpdate
+          : existingStartDateSql;
+        const parentTitleForChildren =
+          typeof title === "string" && title.trim()
+            ? title.trim()
+            : currentTask.title || "Task";
+        const parentDescriptionForChildren =
+          typeof description === "string" && description.trim()
+            ? description
+            : currentTask.description || "";
+        const childAssignedById =
+          delegationActorId ||
+          normalizedCurrentUserId ||
+          currentTask.assigned_to ||
+          currentTask.assigned_by ||
+          currentTask.created_by ||
+          req.user?.userId ||
+          null;
+
+        if (!childAssignedById) {
+          throw new Error("Unable to resolve delegator for delegated tasks");
+        }
+
+        let actorUserRecord = null;
+        let actorNameForChildren =
+          (req.user &&
+            `${req.user.first_name || req.user.FirstName || ""} ${
+              req.user.last_name || req.user.LastName || ""
+            }`.trim()) ||
+          null;
+
+        if ((!actorNameForChildren || actorNameForChildren.length === 0) && childAssignedById) {
+          actorUserRecord = await findUserById(childAssignedById);
+          actorNameForChildren = buildUserDisplayName(actorUserRecord) || null;
+        }
+
+        if (!actorUserRecord && childAssignedById) {
+          try {
+            actorUserRecord = actorUserRecord || (await findUserById(childAssignedById));
+          } catch (actorLookupErr) {
+            console.warn(
+              "Failed to resolve delegator record for child tasks:",
+              actorLookupErr.message
+            );
+          }
+        }
+
+        for (const entry of normalizedQueue) {
+          try {
+            const delegateId = entry?.delegate_to;
+            if (delegateId === null || delegateId === undefined) {
+              throw new Error("Delegation entry is missing delegate user");
+            }
+
+            const delegateUser = await findUserById(delegateId);
+            if (!delegateUser) {
+              throw new Error(`Delegate user not found (${delegateId})`);
+            }
+
+            const childTitle =
+              typeof entry.title === "string" && entry.title.trim()
+                ? entry.title.trim()
+                : parentTitleForChildren;
+
+            const descriptionSegments = [];
+            if (typeof entry.description === "string" && entry.description.trim()) {
+              descriptionSegments.push(entry.description.trim());
+            } else if (parentDescriptionForChildren) {
+              descriptionSegments.push(parentDescriptionForChildren);
+            }
+
+            const contextLines = [];
+            if (parentTitleForChildren) {
+              contextLines.push(
+                `Delegated from "${parentTitleForChildren}" (${taskId}).`
+              );
+            } else {
+              contextLines.push(`Delegated from task ${taskId}.`);
+            }
+            if (actorNameForChildren) {
+              contextLines.push(`Delegated by ${actorNameForChildren}.`);
+            }
+            if (trimmedDelegationNote) {
+              contextLines.push(`Delegation note: ${trimmedDelegationNote}`);
+            }
+            if (contextLines.length > 0) {
+              descriptionSegments.push(contextLines.join(" "));
+            }
+
+            const childDescription = descriptionSegments
+              .filter((segment) =>
+                typeof segment === "string" && segment.trim().length > 0
+              )
+              .join("\n\n");
+
+            const childTaskData = {
+              title: childTitle,
+              description: childDescription || null,
+              status: "Pending",
+              due_date: toSqlDateOnly(baseDueDate),
+              start_date: toSqlDateOnly(baseStartDate),
+              assigned_by: childAssignedById,
+              assigned_to: delegateId,
+              department_id:
+                department_id !== undefined
+                  ? department_id
+                  : currentTask.department_id,
+              kpi: kpi !== undefined ? kpi : currentTask.kpi,
+              priority: priority !== undefined ? priority : currentTask.priority,
+              project_id:
+                project_id !== undefined ? project_id : currentTask.project_id,
+              file_attachment: null,
+              group_id: null,
+              delegation_parent_id: taskId,
+            };
+
+            const childTaskId = await Task.create(childTaskData);
+            const childTaskRowRaw = await Task.getTaskById(childTaskId);
+            const childTaskRow =
+              childTaskRowRaw && typeof childTaskRowRaw.toJSON === "function"
+                ? childTaskRowRaw.toJSON()
+                : childTaskRowRaw;
+
+            createdDelegatedTaskRows.push({
+              id: childTaskRow.id,
+              title: childTaskRow.title,
+              status: childTaskRow.status,
+              assigned_to: childTaskRow.assigned_to,
+              assigned_by: childTaskRow.assigned_by,
+              due_date: childTaskRow.due_date,
+              start_date: childTaskRow.start_date,
+              delegation_parent_id: childTaskRow.delegation_parent_id || taskId,
+              queueIndex: entry?.index ?? null,
+              delegateName: buildUserDisplayName(delegateUser),
+              delegateEmail: delegateUser.email || null,
+            });
+            if (childTaskRow?.id) {
+              createdDelegatedTaskIds.push(childTaskRow.id);
+            }
+
+            if (delegateUser.email) {
+              try {
+                const startDateDisplay = formatDateForDisplay(
+                  childTaskRow.start_date || baseStartDate
+                );
+                const assignedDateDisplay = childTaskRow.created_at
+                  ? new Date(childTaskRow.created_at).toLocaleDateString()
+                  : new Date().toLocaleDateString();
+
+                const mailDetails = {
+                  taskName: childTaskRow.title,
+                  targetDate: childTaskRow.due_date
+                    ? new Date(childTaskRow.due_date).toLocaleDateString()
+                    : "-",
+                  assignedBy: actorNameForChildren || "Task Delegation",
+                  assignedDate: assignedDateDisplay,
+                  employeeName: buildUserDisplayName(delegateUser) || "",
+                  taskSummary: childDescription || "",
+                  priority: childTaskRow.priority || null,
+                  startDate: startDateDisplay,
+                  isGroupAssignment: false,
+                };
+
+                const fromContextName =
+                  (actorUserRecord && buildUserDisplayName(actorUserRecord)) ||
+                  actorNameForChildren ||
+                  undefined;
+                const fromContextEmail =
+                  actorUserRecord?.email ||
+                  req.user?.email ||
+                  req.user?.Email ||
+                  undefined;
+
+                const mailOptions =
+                  fromContextName || fromContextEmail
+                    ? {
+                        fromName: fromContextName,
+                        fromEmail: fromContextEmail,
+                      }
+                    : undefined;
+
+                await sendTaskAssignmentEmail(
+                  delegateUser.email,
+                  mailDetails,
+                  mailOptions
+                );
+              } catch (emailErr) {
+                console.error(
+                  "Failed to send delegated task email:",
+                  emailErr.message
+                );
+              }
+            }
+
+            await Notifications.create({
+              userId: delegateUser.id,
+              type: "task_assigned",
+              title: "New task delegated to you",
+              message: childTaskRow.title
+                ? `"${childTaskRow.title}" has been assigned to you.`
+                : "A new delegated task has been assigned to you.",
+              meta: {
+                taskId: childTaskRow.id,
+                parentTaskId: taskId,
+                queueIndex: entry?.index ?? null,
+                delegatorId: childAssignedById,
+                delegatorName: actorNameForChildren,
+              },
+            });
+
+            if (childTaskRow?.project_id) {
+              try {
+                await ProjectMember.findOrCreate({
+                  where: {
+                    project_id: String(childTaskRow.project_id),
+                    user_id: String(delegateUser.id),
+                  },
+                });
+              } catch (projectMemberErr) {
+                console.warn(
+                  "Failed to bind delegate to project:",
+                  projectMemberErr.message
+                );
+              }
+            }
+
+            GoogleService.syncTaskToGoogle(
+              childTaskRow.id,
+              childTaskRow,
+              delegateUser.id
+            )
+              .then(async (syncResults) => {
+                try {
+                  if (syncResults?.success) {
+                    await Task.updateGoogleSyncStatus(
+                      childTaskRow.id,
+                      true,
+                      syncResults.googleTaskId,
+                      syncResults.googleEventId
+                    );
+                  }
+                } catch (googleStatusErr) {
+                  console.error(
+                    "Delegated child task Google sync status update failed:",
+                    googleStatusErr.message
+                  );
+                }
+              })
+              .catch((googleSyncErr) => {
+                if (process.env.NODE_ENV !== "production") {
+                  console.error(
+                    "Delegated child task Google sync failed:",
+                    googleSyncErr.message
+                  );
+                }
+              });
+          } catch (delegatedTaskErr) {
+            delegationCreationErrors.push({
+              index: entry?.index ?? null,
+              delegate_to: entry?.delegate_to ?? null,
+              message:
+                delegatedTaskErr?.message ||
+                "Delegated task creation failed",
+            });
+            console.error(
+              "Delegated task creation error:",
+              delegatedTaskErr.message || delegatedTaskErr
+            );
+          }
+        }
+      }
+
       if (hasAssigneeOverride) {
         const existingStartDateSql = normalizeToSqlDate(currentTask.start_date);
         if (!isDelegationStatus && multipleAssigneesRequested && nextGroupId) {
@@ -2776,6 +3167,19 @@ const updateTask = async (req, res) => {
             deleteAttachmentFile(file.filename);
           }
         });
+      }
+      if (createdDelegatedTaskIds.length > 0) {
+        for (const createdId of createdDelegatedTaskIds) {
+          try {
+            await Task.deleteTask(createdId);
+          } catch (cleanupErr) {
+            console.warn(
+              "Failed to rollback delegated child task",
+              createdId,
+              cleanupErr?.message
+            );
+          }
+        }
       }
       console.error("Error updating task in database:", updateError);
       return res

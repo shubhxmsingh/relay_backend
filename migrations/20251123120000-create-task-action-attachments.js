@@ -1,31 +1,34 @@
 'use strict';
 
+async function tableExists(queryInterface, tableName) {
+  try {
+    // Try to describe the table - if it succeeds, table exists
+    await queryInterface.describeTable(tableName);
+    return true;
+  } catch (err) {
+    // Table doesn't exist
+    return false;
+  }
+}
+
+async function indexExists(queryInterface, tableName, indexName) {
+  try {
+    const [results] = await queryInterface.sequelize.query(
+      `SELECT name FROM sys.indexes WHERE name = '${indexName}' AND object_id = OBJECT_ID('${tableName}')`
+    );
+    return results && results.length > 0;
+  } catch (err) {
+    return false;
+  }
+}
+
 module.exports = {
   up: async (queryInterface, Sequelize) => {
     const tableName = 'task_action_attachments';
 
-    const tableExists = await queryInterface
-      .showAllSchemas()
-      .then((schemas) =>
-        Array.isArray(schemas)
-          ? schemas.some((schema) => {
-              if (!schema) return false;
-              if (typeof schema === 'string') {
-                return schema.toLowerCase() === tableName;
-              }
-              if (schema.tableName) {
-                return schema.tableName.toLowerCase() === tableName;
-              }
-              if (schema.name) {
-                return schema.name.toLowerCase() === tableName;
-              }
-              return false;
-            })
-          : false
-      )
-      .catch(() => false);
-
-    if (tableExists) {
+    const exists = await tableExists(queryInterface, tableName);
+    if (exists) {
+      console.log(`Table ${tableName} already exists, skipping creation.`);
       return;
     }
 
@@ -69,12 +72,16 @@ module.exports = {
       },
     });
 
-    try {
-      await queryInterface.addIndex(tableName, ['task_action_id'], {
-        name: 'IX_task_action_attachments_action_id',
-      });
-    } catch (err) {
-      console.warn('Failed to create index IX_task_action_attachments_action_id:', err.message);
+    const idxName = 'IX_task_action_attachments_action_id';
+    const idxExists = await indexExists(queryInterface, tableName, idxName);
+    if (!idxExists) {
+      try {
+        await queryInterface.addIndex(tableName, ['task_action_id'], {
+          name: idxName,
+        });
+      } catch (err) {
+        console.warn(`Index ${idxName} may already exist:`, err.message);
+      }
     }
   },
 

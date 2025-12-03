@@ -575,6 +575,11 @@ const mapTimelineEvents = (taskData) => {
       remark: remarkParts.join(" — "),
       createdAt: delegation.activated_at,
       createdBy: delegatorName,
+      targetUser: {
+        id: delegation.delegated_to || delegation.delegatee?.id || null,
+        name: delegateeName,
+        email: delegation.delegatee?.email || null,
+      },
     });
 
     if (delegation.released_at) {
@@ -589,6 +594,11 @@ const mapTimelineEvents = (taskData) => {
         remark: releaseParts.join(" — "),
         createdAt: delegation.released_at,
         createdBy: delegatorName,
+        targetUser: {
+          id: delegation.delegated_to || delegation.delegatee?.id || null,
+          name: delegateeName,
+          email: delegation.delegatee?.email || null,
+        },
       });
     }
   });
@@ -2581,7 +2591,11 @@ const updateTask = async (req, res) => {
         .json({ error: "Delegation supports only one target assignee" });
     }
 
-    if (isDelegationStatus) {
+    // Check if we have a delegation queue with multiple entries
+    const hasDelegationQueue = normalizedQueue.length > 0;
+
+    if (isDelegationStatus && !hasDelegationQueue) {
+      // Single delegation (no queue) - require a delegate target
       const delegateTargetId =
         incomingDelegateTo !== null && incomingDelegateTo !== undefined
           ? incomingDelegateTo
@@ -2593,6 +2607,9 @@ const updateTask = async (req, res) => {
           .json({ error: "Delegation requires a delegate user" });
       }
       normalizedAssignedTo = delegateTargetId;
+    } else if (isDelegationStatus && hasDelegationQueue) {
+      // Delegation queue mode - keep main task's assignee unchanged
+      normalizedAssignedTo = currentTask.assigned_to;
     }
 
     let targetGroupId =
@@ -2629,6 +2646,10 @@ const updateTask = async (req, res) => {
       : currentTask.group_id;
 
     // Update task in database
+    const createdDelegatedTaskRows = [];
+    const createdDelegatedTaskIds = [];
+    const delegationCreationErrors = [];
+
     try {
       if (!statusChangedFlag && hasStatusAttachments) {
         statusAttachmentFiles.forEach((file) => {
@@ -2670,7 +2691,8 @@ const updateTask = async (req, res) => {
       let delegatedTimestampSql = null;
       let delegatedTimestampLiteral = null;
 
-      if (isDelegationStatus) {
+      if (isDelegationStatus && !hasDelegationQueue) {
+        // Single delegation - update main task with delegation info
         const now = new Date();
         delegatedTimestampSql = toSqlDateTime(now);
         delegatedTimestampLiteral = toSqlDateTimeLiteral(now);
@@ -2701,6 +2723,10 @@ const updateTask = async (req, res) => {
             : currentTask.delegation_note || null;
         delegationActivatedAt = delegatedTimestampSql;
         delegationActivatedLiteral = delegatedTimestampLiteral;
+      } else if (isDelegationStatus && hasDelegationQueue) {
+        // Delegation queue mode - don't update main task's delegation fields
+        // Child tasks will be created for each queue entry
+        // Main task keeps its current assignment
       } else if (
         hadActiveDelegation &&
         (!normalizedAssignedTo ||
@@ -2735,7 +2761,8 @@ const updateTask = async (req, res) => {
 
       await Task.updateTask(taskId, updatePayload);
 
-      if (isDelegationStatus) {
+      if (isDelegationStatus && !hasDelegationQueue) {
+        // Single delegation mode - create delegation record for main task
         if (!delegatedTimestampSql) {
           const stampNow = new Date();
           delegatedTimestampSql = toSqlDateTime(stampNow);

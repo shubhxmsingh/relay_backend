@@ -77,6 +77,14 @@ const Task = sequelize.define('Task', {
     type: DataTypes.TEXT,
     allowNull: true,
   },
+  delegation_parent_id: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: { model: 'tasks', key: 'id' },
+    onUpdate: 'CASCADE',
+    onDelete: 'SET NULL',
+    comment: 'Parent task id for delegated child tasks',
+  },
   created_at: {
     type: DataTypes.DATE,
     allowNull: false,
@@ -123,6 +131,7 @@ const Task = sequelize.define('Task', {
     { fields: ['delegated_by'] },
     { fields: ['delegated_to'] },
     { fields: ['delegated_at'] },
+    { fields: ['delegation_parent_id'] },
   ],
 });
 module.exports = Task;

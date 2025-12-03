@@ -29,7 +29,15 @@ Task.belongsTo(User, { foreignKey: "assigned_by", as: "givenBy" });
 Task.belongsTo(User, { foreignKey: "assigned_to", as: "assignee" });
 Task.belongsTo(User, { foreignKey: "delegated_by", as: "delegator" });
 Task.belongsTo(User, { foreignKey: "delegated_to", as: "delegatee" });
+Task.belongsTo(Task, {
+  foreignKey: "delegation_parent_id",
+  as: "delegationParent",
+});
 Task.belongsTo(Project, { foreignKey: "project_id", as: "project" });
+Task.hasMany(Task, {
+  foreignKey: "delegation_parent_id",
+  as: "delegatedChildren",
+});
 Project.belongsTo(User, { foreignKey: "created_by", as: "creator" });
 // Task actions
 TaskAction.belongsTo(Task, { foreignKey: "task_id", as: "task" });

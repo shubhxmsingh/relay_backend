@@ -13,7 +13,7 @@ if (process.env.NODE_ENV === "development") {
 
 const app = require("./app");
 const sequelize = require("./config/sequelize");
-const { Department } = require("./models");
+// const { Department, TaskDelegation } = require("./models");
 const { resolveSyncOptions } = require("./utils/syncOptions");
 require("./models"); // ensure all models are registered before syncing
 
@@ -32,8 +32,8 @@ async function connectDatabaseWithRetry(maxRetries, initialDelayMs) {
   while (attempt <= maxRetries) {
     try {
       await sequelize.authenticate();
-      await Department.sync(syncOptions);
-      // await sequelize.sync(syncOptions);
+      await sequelize.sync({ ...syncOptions });
+      // await TaskDelegation.sync({ ...syncOptions, force: true, alter: true });
       console.log("DB connected successfully");
       return true;
     } catch (error) {

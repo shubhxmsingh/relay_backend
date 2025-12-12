@@ -53,12 +53,6 @@ TaskActionAttachment.belongsTo(TaskAction, {
   as: "action",
 });
 
-TaskDelegation.belongsTo(Task, { foreignKey: "task_id", as: "task" });
-TaskDelegation.belongsTo(User, { foreignKey: "delegated_by", as: "delegator" });
-TaskDelegation.belongsTo(User, { foreignKey: "delegated_to", as: "delegatee" });
-Task.hasMany(TaskDelegation, { foreignKey: "task_id", as: "delegations" });
-User.hasMany(TaskDelegation, { foreignKey: "delegated_by", as: "delegatedTasks" });
-User.hasMany(TaskDelegation, { foreignKey: "delegated_to", as: "receivedDelegations" });
 
 // Task collaborators
 TaskCollaborator.belongsTo(Task, { foreignKey: "task_id", as: "task" });
@@ -124,6 +118,14 @@ Department.hasMany(Role, {
 });
 Role.belongsTo(Project, { foreignKey: "project_id", as: "projectRole" });
 Project.hasMany(Role, { foreignKey: "project_id", as: "projectRoles" });
+
+Task.hasMany(TaskDelegation, { foreignKey: "task_id", as: "delegations" });
+User.hasMany(TaskDelegation, { foreignKey: "delegated_by", as: "delegatedTasks" });
+User.hasMany(TaskDelegation, { foreignKey: "delegated_to", as: "receivedDelegations" });
+
+TaskDelegation.belongsTo(Task, { foreignKey: "task_id", as: "task" });
+TaskDelegation.belongsTo(User, { foreignKey: "delegated_by", as: "delegator" });
+TaskDelegation.belongsTo(User, { foreignKey: "delegated_to", as: "delegatee" });
 
 module.exports = {
   User,

@@ -22,7 +22,7 @@ function resolveSyncOptions() {
   const force = readBooleanEnv("DB_SYNC_FORCE") === true;
   const alterOverride = readBooleanEnv("DB_SYNC_ALTER");
   const alterDefaultSetting = readBooleanEnv("DB_SYNC_ALTER_DEFAULT");
-  const alterDefault = alterDefaultSetting !== undefined ? alterDefaultSetting : true;
+  const alterDefault = alterDefaultSetting !== undefined ? alterDefaultSetting : false;
 
   const alter = force ? false : alterOverride !== undefined ? alterOverride : alterDefault;
 

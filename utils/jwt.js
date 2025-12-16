@@ -7,7 +7,7 @@ if (!JWT_SECRET) {
 }
 
 function signToken(payload, options = {}) {
-  const expiresIn = options.expiresIn || '1h';
+  const expiresIn = options.expiresIn || '30d';
   return jwt.sign(payload, JWT_SECRET, { expiresIn });
 }
 
@@ -20,6 +20,3 @@ function decodeToken(token) {
 }
 
 module.exports = { signToken, verifyToken, decodeToken };
-
-
-

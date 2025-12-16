@@ -227,6 +227,11 @@ const createUser = async (req, res) => {
 const loginUser = async (req, res) => {
   const { email, password, remember } = req.body;
   try {
+
+    if (!email || !password) {
+      return res.status(400).json({ message: "Email and password are required" });
+    }
+
     // Enforce domain allowlist
     const domain = getEmailDomain(email);
     if (!ALLOWED_DOMAINS.has(domain)) {
@@ -263,7 +268,20 @@ const loginUser = async (req, res) => {
         },
       ],
     });
-    if (!user) return res.status(400).json({ message: "Invalid credentials" });
+
+    if (!user) {
+      return res.status(404).json({
+        message: "This email is not registered. Please sign up first.",
+        code: "USER_NOT_FOUND"
+      });
+    }
+
+    if (!user.password_hash) {
+      return res.status(400).json({
+        message: "Your account exists but no password is set. Please login with Google or reset your password.",
+        code: "PASSWORD_NOT_SET"
+      });
+    }
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch)
@@ -276,9 +294,6 @@ const loginUser = async (req, res) => {
     // Get designation and department names from the associations
     const designationName = user.designation ? user.designation.name : null;
     const departmentName = user.department ? user.department.name : null;
-
-    // Set token expiration based on remember me preference
-    const tokenExpiry = remember ? "30d" : "1h"; // 30 days if remember me, 1 hour if not
 
     // Sign JWT with consistent user object structure
     const userPayload = {
@@ -295,7 +310,7 @@ const loginUser = async (req, res) => {
       Location: user.location,
     };
 
-    const token = signToken({ user: userPayload }, { expiresIn: tokenExpiry });
+    const token = signToken({ user: userPayload });
 
     // Set cookie expiration based on remember me preference
     const cookieMaxAge = remember ? 30 * 24 * 60 * 60 * 1000 : 60 * 60 * 1000; // 30 days or 1 hour

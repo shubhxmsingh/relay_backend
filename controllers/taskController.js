@@ -444,8 +444,8 @@ const toSqlDateTime = (value) => {
     value instanceof Date
       ? value
       : typeof value === "number"
-      ? new Date(value)
-      : new Date(String(value).trim());
+        ? new Date(value)
+        : new Date(String(value).trim());
 
   if (Number.isNaN(dateValue.getTime())) {
     return null;
@@ -559,40 +559,21 @@ const mapTimelineEvents = (taskData) => {
         return aDate - bDate;
       });
 
-  sortedDelegations.forEach((delegation) => {
-    const delegatorName =
-      buildUserDisplayName(delegation.delegator) || assignerName;
-    const delegateeName =
-      buildUserDisplayName(delegation.delegatee) || "Unassigned";
-    const remarkParts = [`Delegated to ${delegateeName}`];
-    if (delegation.remark) {
-      remarkParts.push(delegation.remark);
-    }
-
-    timeline.push({
-      id: `delegation-${delegation.id}`,
-      status: "Delegated",
-      remark: remarkParts.join(" — "),
-      createdAt: delegation.activated_at,
-      createdBy: delegatorName,
-      targetUser: {
-        id: delegation.delegated_to || delegation.delegatee?.id || null,
-        name: delegateeName,
-        email: delegation.delegatee?.email || null,
-      },
-    });
-
-    if (delegation.released_at) {
-      const releaseParts = [`Delegation released from ${delegateeName}`];
+    sortedDelegations.forEach((delegation) => {
+      const delegatorName =
+        buildUserDisplayName(delegation.delegator) || assignerName;
+      const delegateeName =
+        buildUserDisplayName(delegation.delegatee) || "Unassigned";
+      const remarkParts = [`Delegated to ${delegateeName}`];
       if (delegation.remark) {
-        releaseParts.push(delegation.remark);
+        remarkParts.push(delegation.remark);
       }
 
       timeline.push({
-        id: `delegation-release-${delegation.id}`,
-        status: "Delegation Released",
-        remark: releaseParts.join(" — "),
-        createdAt: delegation.released_at,
+        id: `delegation-${delegation.id}`,
+        status: "Delegated",
+        remark: remarkParts.join(" — "),
+        createdAt: delegation.activated_at,
         createdBy: delegatorName,
         targetUser: {
           id: delegation.delegated_to || delegation.delegatee?.id || null,
@@ -600,36 +581,55 @@ const mapTimelineEvents = (taskData) => {
           email: delegation.delegatee?.email || null,
         },
       });
-    }
-  });
 
-  const rawActions = Array.isArray(taskData.actions) ? taskData.actions : [];
-  const sortedActions = rawActions
-    .slice()
-    .sort((a, b) => {
-      const aDate = new Date(a.created_at || a.createdAt || 0);
-      const bDate = new Date(b.created_at || b.createdAt || 0);
+      if (delegation.released_at) {
+        const releaseParts = [`Delegation released from ${delegateeName}`];
+        if (delegation.remark) {
+          releaseParts.push(delegation.remark);
+        }
+
+        timeline.push({
+          id: `delegation-release-${delegation.id}`,
+          status: "Delegation Released",
+          remark: releaseParts.join(" — "),
+          createdAt: delegation.released_at,
+          createdBy: delegatorName,
+          targetUser: {
+            id: delegation.delegated_to || delegation.delegatee?.id || null,
+            name: delegateeName,
+            email: delegation.delegatee?.email || null,
+          },
+        });
+      }
+    });
+
+    const rawActions = Array.isArray(taskData.actions) ? taskData.actions : [];
+    const sortedActions = rawActions
+      .slice()
+      .sort((a, b) => {
+        const aDate = new Date(a.created_at || a.createdAt || 0);
+        const bDate = new Date(b.created_at || b.createdAt || 0);
+        return aDate - bDate;
+      });
+
+    sortedActions.forEach((action) => {
+      timeline.push({
+        id: action.id,
+        status: action.action,
+        remark: action.remarks || null,
+        createdAt: action.created_at || action.createdAt || null,
+        createdBy:
+          buildUserDisplayName(action.user) ||
+          buildUserDisplayName(taskData.assignee) ||
+          assignerName,
+      });
+    });
+
+    return timeline.sort((a, b) => {
+      const aDate = new Date(a.createdAt || 0);
+      const bDate = new Date(b.createdAt || 0);
       return aDate - bDate;
     });
-
-  sortedActions.forEach((action) => {
-    timeline.push({
-      id: action.id,
-      status: action.action,
-      remark: action.remarks || null,
-      createdAt: action.created_at || action.createdAt || null,
-      createdBy:
-        buildUserDisplayName(action.user) ||
-        buildUserDisplayName(taskData.assignee) ||
-        assignerName,
-    });
-  });
-
-  return timeline.sort((a, b) => {
-    const aDate = new Date(a.createdAt || 0);
-    const bDate = new Date(b.createdAt || 0);
-    return aDate - bDate;
-  });
   } catch (err) {
     console.error("Error in mapTimelineEvents:", err?.message);
     return [];
@@ -943,8 +943,8 @@ const createTask = async (req, res) => {
   const rawTaskAttachments = Array.isArray(req.taskAttachments)
     ? req.taskAttachments
     : Array.isArray(req.files?.taskAttachments)
-    ? req.files.taskAttachments
-    : [];
+      ? req.files.taskAttachments
+      : [];
 
   const uploadsPool = [];
   if (req.file && req.file.filename) {
@@ -1045,7 +1045,7 @@ const createTask = async (req, res) => {
       // Multiple users provided - auto-create a group
       isGroupAssignment = true;
       const groupName = `${title}_group`;
-      
+
       // Create the group
       try {
         const newGroup = await SGroup.create({
@@ -1053,7 +1053,7 @@ const createTask = async (req, res) => {
           description: `Auto-created group for task "${title}"`,
           created_by: created_by || req.user?.userId || null,
         });
-        
+
         autoCreatedGroupId = newGroup.id;
 
         // Add all assignees to the group
@@ -1126,8 +1126,8 @@ const createTask = async (req, res) => {
     const creatorUser = created_by
       ? await findUserById(created_by)
       : req.user
-      ? await findUserById(req.user.userId)
-      : null;
+        ? await findUserById(req.user.userId)
+        : null;
 
     if (!Array.isArray(assignedUsers) || assignedUsers.length === 0) {
       cleanupUploadedAttachments();
@@ -1213,16 +1213,14 @@ const createTask = async (req, res) => {
               ? new Date(createdTask.due_date).toLocaleDateString()
               : "-",
             assignedBy: creatorUser
-              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${
-                  creatorUser.last_name || creatorUser.LastName || ""
+              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${creatorUser.last_name || creatorUser.LastName || ""
                 }`.trim()
               : "Unknown",
             assignedDate: createdTask.created_at
               ? new Date(createdTask.created_at).toLocaleDateString()
               : new Date().toLocaleDateString(),
-            employeeName: `${
-              assignedUser.first_name || assignedUser.FirstName || ""
-            } ${assignedUser.last_name || assignedUser.LastName || ""}`.trim(),
+            employeeName: `${assignedUser.first_name || assignedUser.FirstName || ""
+              } ${assignedUser.last_name || assignedUser.LastName || ""}`.trim(),
             taskSummary: createdTask.description || "",
             priority: createdTask.priority || priority || null,
             startDate: startDateDisplay,
@@ -1233,19 +1231,18 @@ const createTask = async (req, res) => {
             groupMembers:
               isGroupAssignment && groupData
                 ? groupData.members
-                    ?.map((m) =>
-                      `${m.first_name || m.FirstName || ""} ${
-                        m.last_name || m.LastName || ""
+                  ?.map((m) =>
+                    `${m.first_name || m.FirstName || ""} ${m.last_name || m.LastName || ""
                       }`.trim()
-                    )
-                    .join(", ")
+                  )
+                  .join(", ")
                 : undefined,
           };
 
-          await sendTaskAssignmentEmail(assignedUser.email, mailDetails, {
+          // send email without blocking the request
+          sendTaskAssignmentEmail(assignedUser.email, mailDetails, {
             fromName: creatorUser
-              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${
-                  creatorUser.last_name || creatorUser.LastName || ""
+              ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${creatorUser.last_name || creatorUser.LastName || ""
                 }`.trim()
               : undefined,
             fromEmail: creatorUser?.email,
@@ -1282,8 +1279,7 @@ const createTask = async (req, res) => {
               taskTitle: createdTask.title,
               assignedToId: assignedUser.id,
               assignerName: creatorUser
-                ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${
-                    creatorUser.last_name || creatorUser.LastName || ""
+                ? `${creatorUser.first_name || creatorUser.FirstName || ""} ${creatorUser.last_name || creatorUser.LastName || ""
                   }`.trim()
                 : undefined,
             },
@@ -1361,8 +1357,8 @@ const displayData = async (req, res) => {
 
     const whereClause = userId
       ? {
-          [Op.or]: [{ assigned_by: userId }, { delegated_by: userId }],
-        }
+        [Op.or]: [{ assigned_by: userId }, { delegated_by: userId }],
+      }
       : {};
 
     const rows = await STask.findAll({
@@ -1426,22 +1422,22 @@ const displayData = async (req, res) => {
 
       const trail = Array.isArray(json.delegations)
         ? json.delegations
-            .slice()
-            .sort((a, b) => {
-              const aDate = new Date(a.activated_at || 0);
-              const bDate = new Date(b.activated_at || 0);
-              return aDate - bDate;
-            })
-            .map((entry) => ({
-              id: entry.id,
-              delegatedBy: buildUserDisplayName(entry.delegator),
-              delegatedTo: buildUserDisplayName(entry.delegatee),
-              delegatedById: entry.delegated_by || null,
-              delegatedToId: entry.delegated_to || null,
-              remark: entry.remark || null,
-              activatedAt: entry.activated_at || null,
-              releasedAt: entry.released_at || null,
-            }))
+          .slice()
+          .sort((a, b) => {
+            const aDate = new Date(a.activated_at || 0);
+            const bDate = new Date(b.activated_at || 0);
+            return aDate - bDate;
+          })
+          .map((entry) => ({
+            id: entry.id,
+            delegatedBy: buildUserDisplayName(entry.delegator),
+            delegatedTo: buildUserDisplayName(entry.delegatee),
+            delegatedById: entry.delegated_by || null,
+            delegatedToId: entry.delegated_to || null,
+            remark: entry.remark || null,
+            activatedAt: entry.activated_at || null,
+            releasedAt: entry.released_at || null,
+          }))
         : [];
 
       return {
@@ -1483,8 +1479,8 @@ const displayTask = async (req, res) => {
     const rows = await STask.findAll({
       where: userId
         ? {
-            [Op.or]: [{ assigned_by: userId }, { delegated_by: userId }],
-          }
+          [Op.or]: [{ assigned_by: userId }, { delegated_by: userId }],
+        }
         : {},
       include: [
         {
@@ -1550,22 +1546,22 @@ const displayTask = async (req, res) => {
 
       const trail = Array.isArray(json.delegations)
         ? json.delegations
-            .slice()
-            .sort((a, b) => {
-              const aDate = new Date(a.activated_at || 0);
-              const bDate = new Date(b.activated_at || 0);
-              return aDate - bDate;
-            })
-            .map((entry) => ({
-              id: entry.id,
-              delegatedBy: buildUserDisplayName(entry.delegator),
-              delegatedTo: buildUserDisplayName(entry.delegatee),
-              delegatedById: entry.delegated_by || null,
-              delegatedToId: entry.delegated_to || null,
-              remark: entry.remark || null,
-              activatedAt: entry.activated_at || null,
-              releasedAt: entry.released_at || null,
-            }))
+          .slice()
+          .sort((a, b) => {
+            const aDate = new Date(a.activated_at || 0);
+            const bDate = new Date(b.activated_at || 0);
+            return aDate - bDate;
+          })
+          .map((entry) => ({
+            id: entry.id,
+            delegatedBy: buildUserDisplayName(entry.delegator),
+            delegatedTo: buildUserDisplayName(entry.delegatee),
+            delegatedById: entry.delegated_by || null,
+            delegatedToId: entry.delegated_to || null,
+            remark: entry.remark || null,
+            activatedAt: entry.activated_at || null,
+            releasedAt: entry.released_at || null,
+          }))
         : [];
 
       return {
@@ -1609,12 +1605,12 @@ const displayMyTask = async (req, res) => {
   try {
     const whereClause = userId
       ? {
-          [Op.or]: [
-            { assigned_to: userId },
-            { delegated_by: userId },
-            { delegated_to: userId },
-          ],
-        }
+        [Op.or]: [
+          { assigned_to: userId },
+          { delegated_by: userId },
+          { delegated_to: userId },
+        ],
+      }
       : {};
 
     const rows = await STask.findAll({
@@ -1681,22 +1677,22 @@ const displayMyTask = async (req, res) => {
 
       const trail = Array.isArray(json.delegations)
         ? json.delegations
-            .slice()
-            .sort((a, b) => {
-              const aDate = new Date(a.activated_at || 0);
-              const bDate = new Date(b.activated_at || 0);
-              return aDate - bDate;
-            })
-            .map((entry) => ({
-              id: entry.id,
-              delegatedBy: buildUserDisplayName(entry.delegator),
-              delegatedTo: buildUserDisplayName(entry.delegatee),
-              delegatedById: entry.delegated_by || null,
-              delegatedToId: entry.delegated_to || null,
-              remark: entry.remark || null,
-              activatedAt: entry.activated_at || null,
-              releasedAt: entry.released_at || null,
-            }))
+          .slice()
+          .sort((a, b) => {
+            const aDate = new Date(a.activated_at || 0);
+            const bDate = new Date(b.activated_at || 0);
+            return aDate - bDate;
+          })
+          .map((entry) => ({
+            id: entry.id,
+            delegatedBy: buildUserDisplayName(entry.delegator),
+            delegatedTo: buildUserDisplayName(entry.delegatee),
+            delegatedById: entry.delegated_by || null,
+            delegatedToId: entry.delegated_to || null,
+            remark: entry.remark || null,
+            activatedAt: entry.activated_at || null,
+            releasedAt: entry.released_at || null,
+          }))
         : [];
 
       const decorated = formatTaskForViewer(json, normalizedRequestUser, {
@@ -1915,8 +1911,8 @@ const displaySubordinateTasks = async (req, res) => {
         hierarchyLevel: level1Ids.has(json.assigned_to)
           ? 1
           : level2Ids.has(json.assigned_to)
-          ? 2
-          : null,
+            ? 2
+            : null,
         scopeMeta: {
           viaDepartment: normalizedDeptId
             ? viewDeptSet.has(normalizedDeptId)
@@ -1927,22 +1923,22 @@ const displaySubordinateTasks = async (req, res) => {
         },
         delegationTrail: Array.isArray(json.delegations)
           ? json.delegations
-              .slice()
-              .sort((a, b) => {
-                const aDate = new Date(a.activated_at || 0);
-                const bDate = new Date(b.activated_at || 0);
-                return aDate - bDate;
-              })
-              .map((entry) => ({
-                id: entry.id,
-                delegatedBy: buildUserDisplayName(entry.delegator),
-                delegatedTo: buildUserDisplayName(entry.delegatee),
-                delegatedById: entry.delegated_by || null,
-                delegatedToId: entry.delegated_to || null,
-                remark: entry.remark || null,
-                activatedAt: entry.activated_at || null,
-                releasedAt: entry.released_at || null,
-              }))
+            .slice()
+            .sort((a, b) => {
+              const aDate = new Date(a.activated_at || 0);
+              const bDate = new Date(b.activated_at || 0);
+              return aDate - bDate;
+            })
+            .map((entry) => ({
+              id: entry.id,
+              delegatedBy: buildUserDisplayName(entry.delegator),
+              delegatedTo: buildUserDisplayName(entry.delegatee),
+              delegatedById: entry.delegated_by || null,
+              delegatedToId: entry.delegated_to || null,
+              remark: entry.remark || null,
+              activatedAt: entry.activated_at || null,
+              releasedAt: entry.released_at || null,
+            }))
           : [],
       };
     });
@@ -2004,6 +2000,11 @@ const getTaskById = async (req, res) => {
     // Fetch task with actions and delegation children
     const task = await STask.findByPk(taskId, {
       include: [
+        {
+          model: SProject,
+          as: "project",
+          attributes: ["id", "name"],
+        },
         {
           model: STaskAction,
           as: "actions",
@@ -2255,13 +2256,13 @@ const getTaskById = async (req, res) => {
         createdBy: buildUserDisplayName(a.user) || "System",
         attachments: Array.isArray(a.attachments)
           ? a.attachments.map((att) => ({
-              id: att.id,
-              fileName: att.file_name,
-              originalName: att.original_name,
-              mimeType: att.mime_type,
-              fileSize: att.file_size,
-              createdAt: att.created_at,
-            }))
+            id: att.id,
+            fileName: att.file_name,
+            originalName: att.original_name,
+            mimeType: att.mime_type,
+            fileSize: att.file_size,
+            createdAt: att.created_at,
+          }))
           : [],
       }));
 
@@ -2273,23 +2274,23 @@ const getTaskById = async (req, res) => {
     // Process delegation children
     const delegationChildrenPlain = Array.isArray(taskJson.delegatedChildren)
       ? taskJson.delegatedChildren.map((child) => ({
-          id: child.id,
-          title: child.title,
-          description: child.description,
-          status: child.status,
-          due_date: child.due_date,
-          start_date: child.start_date,
-          created_at: child.created_at,
-          assigned_to: child.assigned_to,
-          assignee: child.assignee
-            ? {
-                id: child.assignee.id,
-                first_name: child.assignee.first_name,
-                last_name: child.assignee.last_name,
-                email: child.assignee.email,
-              }
-            : null,
-        }))
+        id: child.id,
+        title: child.title,
+        description: child.description,
+        status: child.status,
+        due_date: child.due_date,
+        start_date: child.start_date,
+        created_at: child.created_at,
+        assigned_to: child.assigned_to,
+        assignee: child.assignee
+          ? {
+            id: child.assignee.id,
+            first_name: child.assignee.first_name,
+            last_name: child.assignee.last_name,
+            email: child.assignee.email,
+          }
+          : null,
+      }))
       : [];
 
     const responsePrimaryTask = { ...primaryTask };
@@ -2363,8 +2364,8 @@ const updateTask = async (req, res) => {
     typeof delegation_note === "string"
       ? delegation_note
       : typeof delegationNote === "string"
-      ? delegationNote
-      : null;
+        ? delegationNote
+        : null;
   const trimmedDelegationNote = rawDelegationNote
     ? rawDelegationNote.trim()
     : null;
@@ -2372,17 +2373,17 @@ const updateTask = async (req, res) => {
     delegate_to !== undefined && delegate_to !== null
       ? delegate_to
       : delegateTo !== undefined && delegateTo !== null
-      ? delegateTo
-      : null;
+        ? delegateTo
+        : null;
 
   // Parse delegationQueue from request body
   const rawDelegationQueueInput =
     req.body?.delegationQueue !== undefined
       ? req.body.delegationQueue
       : req.body?.delegation_queue !== undefined
-      ? req.body.delegation_queue
-      : null;
-  
+        ? req.body.delegation_queue
+        : null;
+
   let delegationQueueDraft = [];
   if (rawDelegationQueueInput !== null && rawDelegationQueueInput !== undefined) {
     if (Array.isArray(rawDelegationQueueInput)) {
@@ -2515,52 +2516,52 @@ const updateTask = async (req, res) => {
 
     normalizedQueue = Array.isArray(delegationQueueDraft)
       ? delegationQueueDraft
-          .map((entry, index) => {
-            if (!entry) {
-              return null;
-            }
-            const rawTarget =
-              entry.delegate_to ??
-              entry.delegateTo ??
-              entry.userId ??
-              entry.user_id ??
-              entry.assigneeId ??
-              entry.value ??
-              null;
-            const delegateId = convertAssigneeId(rawTarget);
-            if (delegateId === null || delegateId === undefined) {
-              return null;
-            }
-            const titleValue =
-              typeof entry.taskName === "string"
-                ? entry.taskName.trim()
-                : typeof entry.title === "string"
+        .map((entry, index) => {
+          if (!entry) {
+            return null;
+          }
+          const rawTarget =
+            entry.delegate_to ??
+            entry.delegateTo ??
+            entry.userId ??
+            entry.user_id ??
+            entry.assigneeId ??
+            entry.value ??
+            null;
+          const delegateId = convertAssigneeId(rawTarget);
+          if (delegateId === null || delegateId === undefined) {
+            return null;
+          }
+          const titleValue =
+            typeof entry.taskName === "string"
+              ? entry.taskName.trim()
+              : typeof entry.title === "string"
                 ? entry.title.trim()
                 : "";
-            const descriptionValue =
-              typeof entry.description === "string"
-                ? entry.description.trim()
-                : typeof entry.remark === "string"
+          const descriptionValue =
+            typeof entry.description === "string"
+              ? entry.description.trim()
+              : typeof entry.remark === "string"
                 ? entry.remark.trim()
                 : "";
-            const labelValue =
-              typeof entry.delegateLabel === "string"
-                ? entry.delegateLabel.trim()
-                : null;
-            const emailValue =
-              typeof entry.delegateEmail === "string"
-                ? entry.delegateEmail.trim()
-                : null;
-            return {
-              index,
-              delegate_to: delegateId,
-              title: titleValue || null,
-              description: descriptionValue || null,
-              label: labelValue,
-              email: emailValue,
-            };
-          })
-          .filter(Boolean)
+          const labelValue =
+            typeof entry.delegateLabel === "string"
+              ? entry.delegateLabel.trim()
+              : null;
+          const emailValue =
+            typeof entry.delegateEmail === "string"
+              ? entry.delegateEmail.trim()
+              : null;
+          return {
+            index,
+            delegate_to: delegateId,
+            title: titleValue || null,
+            description: descriptionValue || null,
+            label: labelValue,
+            email: emailValue,
+          };
+        })
+        .filter(Boolean)
       : [];
 
     const requestedAssigneeIds = normalizeAssigneeIdList(assignees)
@@ -2642,8 +2643,8 @@ const updateTask = async (req, res) => {
     const nextGroupId = multipleAssigneesRequested
       ? targetGroupId
       : hasAssigneeOverride
-      ? null
-      : currentTask.group_id;
+        ? null
+        : currentTask.group_id;
 
     // Update task in database
     const createdDelegatedTaskRows = [];
@@ -2731,7 +2732,7 @@ const updateTask = async (req, res) => {
         hadActiveDelegation &&
         (!normalizedAssignedTo ||
           String(normalizedAssignedTo) !==
-            String(currentTask.delegated_to || "") ||
+          String(currentTask.delegated_to || "") ||
           (normalizedStatus &&
             normalizedStatus.toLowerCase() !== "delegated"))
       ) {
@@ -2848,7 +2849,7 @@ const updateTask = async (req, res) => {
           } catch (attachmentErr) {
             await statusActionRecord
               .destroy({ force: true })
-              .catch(() => {});
+              .catch(() => { });
             statusAttachmentFiles.forEach((file) => {
               if (file?.filename) {
                 deleteAttachmentFile(file.filename);
@@ -2890,9 +2891,8 @@ const updateTask = async (req, res) => {
         let actorUserRecord = null;
         let actorNameForChildren =
           (req.user &&
-            `${req.user.first_name || req.user.FirstName || ""} ${
-              req.user.last_name || req.user.LastName || ""
-            }`.trim()) ||
+            `${req.user.first_name || req.user.FirstName || ""} ${req.user.last_name || req.user.LastName || ""
+              }`.trim()) ||
           null;
 
         if ((!actorNameForChildren || actorNameForChildren.length === 0) && childAssignedById) {
@@ -3040,12 +3040,12 @@ const updateTask = async (req, res) => {
                 const mailOptions =
                   fromContextName || fromContextEmail
                     ? {
-                        fromName: fromContextName,
-                        fromEmail: fromContextEmail,
-                      }
+                      fromName: fromContextName,
+                      fromEmail: fromContextEmail,
+                    }
                     : undefined;
 
-                await sendTaskAssignmentEmail(
+                sendTaskAssignmentEmail(
                   delegateUser.email,
                   mailDetails,
                   mailOptions
@@ -3210,12 +3210,12 @@ const updateTask = async (req, res) => {
       if (statusActionRecord) {
         try {
           await statusActionRecord.destroy({ force: true });
-        } catch {}
+        } catch { }
       }
       if (delegationRecord) {
         try {
           await delegationRecord.destroy({ force: true });
-        } catch {}
+        } catch { }
       }
       if (delegationReleaseTimestamp) {
         try {
@@ -3228,7 +3228,7 @@ const updateTask = async (req, res) => {
               },
             }
           );
-        } catch {}
+        } catch { }
       }
       if (hasStatusAttachments) {
         statusAttachmentFiles.forEach((file) => {
@@ -3348,9 +3348,8 @@ const updateTask = async (req, res) => {
     try {
       const actorName =
         (req.user &&
-          `${req.user.first_name || req.user.FirstName || ""} ${
-            req.user.last_name || req.user.LastName || ""
-          }`.trim()) ||
+          `${req.user.first_name || req.user.FirstName || ""} ${req.user.last_name || req.user.LastName || ""
+            }`.trim()) ||
         undefined;
       const statusChanged = statusChangedFlag;
       // Notify assignee about generic update (only when status did not change)
@@ -3387,13 +3386,11 @@ const updateTask = async (req, res) => {
             userId: currentTask.assigned_by || currentTask.created_by,
             type: "task_status_changed",
             title: "Status updated",
-            message: `${
-              actorName || "User"
-            } has updated the task status to ${status} for ${
-              normalizedUpdatedTask.title
+            message: `${actorName || "User"
+              } has updated the task status to ${status} for ${normalizedUpdatedTask.title
                 ? '"' + normalizedUpdatedTask.title + '"'
                 : "a task"
-            } given by you.${remarkSuffix}`,
+              } given by you.${remarkSuffix}`,
             meta: {
               taskId: normalizedUpdatedTask.id,
               previousStatus: currentTask.status,
@@ -3522,7 +3519,7 @@ const updateTask = async (req, res) => {
           );
         }
       }
-    } catch {}
+    } catch { }
 
     res.json({
       message: "Task updated successfully",
@@ -3556,7 +3553,7 @@ const deleteTask = async (req, res) => {
     if (
       !hasScopedAccess &&
       String(currentTask.assigned_by || currentTask.created_by || "") !==
-        normalizedCurrentUserId
+      normalizedCurrentUserId
     ) {
       return res
         .status(403)
@@ -3624,9 +3621,8 @@ const deleteTask = async (req, res) => {
       if (currentTask.assigned_to) {
         const actorName =
           (req.user &&
-            `${req.user.first_name || req.user.FirstName || ""} ${
-              req.user.last_name || req.user.LastName || ""
-            }`.trim()) ||
+            `${req.user.first_name || req.user.FirstName || ""} ${req.user.last_name || req.user.LastName || ""
+              }`.trim()) ||
           undefined;
         await Notifications.create({
           userId: currentTask.assigned_to,
@@ -3879,9 +3875,8 @@ const bulkUploadTasks = async (req, res) => {
         taskData.assigned_to_list.length === 0 ||
         !taskData.due_date
       ) {
-        const message = `Row ${
-          i + 2
-        }: Missing required fields (Title, Assigned To, or Due Date)`;
+        const message = `Row ${i + 2
+          }: Missing required fields (Title, Assigned To, or Due Date)`;
         errors.push(message);
         continue;
       }
@@ -3978,9 +3973,8 @@ const bulkUploadTasks = async (req, res) => {
             throw new Error("Invalid date format");
           }
         } catch (dateError) {
-          const message = `Row ${i + 2}: Invalid date format for due_date: "${
-            taskData.due_date
-          }"`;
+          const message = `Row ${i + 2}: Invalid date format for due_date: "${taskData.due_date
+            }"`;
           errors.push(message);
           continue;
         }
@@ -3989,9 +3983,8 @@ const bulkUploadTasks = async (req, res) => {
         if (taskData.start_date) {
           const normalizedStart = normalizeToSqlDate(taskData.start_date);
           if (!normalizedStart) {
-            const message = `Row ${i + 2}: Invalid date format for start_date: "${
-              taskData.start_date
-            }"`;
+            const message = `Row ${i + 2}: Invalid date format for start_date: "${taskData.start_date
+              }"`;
             errors.push(message);
             continue;
           }
@@ -4025,11 +4018,9 @@ const bulkUploadTasks = async (req, res) => {
 
             groupIdForRow = newGroup.id;
           } catch (groupError) {
-            const message = `Row ${
-              i + 2
-            }: Failed to create group for multi-assignee task - ${
-              groupError.message
-            }`;
+            const message = `Row ${i + 2
+              }: Failed to create group for multi-assignee task - ${groupError.message
+              }`;
             errors.push(message);
           }
         }
@@ -4061,15 +4052,13 @@ const bulkUploadTasks = async (req, res) => {
                 targetDate: createdTask.due_date
                   ? new Date(createdTask.due_date).toLocaleDateString()
                   : "-",
-                assignedBy: `${decoded.FirstName || decoded.first_name || ""} ${
-                  decoded.LastName || decoded.last_name || ""
-                }`.trim(),
+                assignedBy: `${decoded.FirstName || decoded.first_name || ""} ${decoded.LastName || decoded.last_name || ""
+                  }`.trim(),
                 assignedDate: createdTask.created_at
                   ? new Date(createdTask.created_at).toLocaleDateString()
                   : new Date().toLocaleDateString(),
-                employeeName: `${
-                  employee.first_name || employee.FirstName || ""
-                } ${employee.last_name || employee.LastName || ""}`.trim(),
+                employeeName: `${employee.first_name || employee.FirstName || ""
+                  } ${employee.last_name || employee.LastName || ""}`.trim(),
                 taskSummary: createdTask.description || "",
                 priority: createdTask.priority || priorityValue || null,
                 startDate: formatDateForDisplay(
@@ -4077,11 +4066,10 @@ const bulkUploadTasks = async (req, res) => {
                 ),
               };
               sendTaskAssignmentEmail(employee.email, mailDetails, {
-                fromName: `${decoded.FirstName || decoded.first_name || ""} ${
-                  decoded.LastName || decoded.last_name || ""
-                }`.trim(),
+                fromName: `${decoded.FirstName || decoded.first_name || ""} ${decoded.LastName || decoded.last_name || ""
+                  }`.trim(),
                 fromEmail: decoded.email,
-              }).catch(() => {});
+              }).catch(() => { });
             }
 
             GoogleService.syncTaskToGoogle(
@@ -4113,9 +4101,8 @@ const bulkUploadTasks = async (req, res) => {
 
           createdTasks.push({
             title: taskData.title,
-            employee: `${employee.first_name || ""} ${
-              employee.last_name || ""
-            }`.trim(),
+            employee: `${employee.first_name || ""} ${employee.last_name || ""
+              }`.trim(),
             assigneeInput: raw,
             taskId: createdTaskId,
           });
@@ -4156,14 +4143,14 @@ const bulkUploadTasks = async (req, res) => {
     });
 
     if (req.file && req.file.path) {
-      fs.unlink(req.file.path, () => {});
+      fs.unlink(req.file.path, () => { });
     }
   } catch (err) {
     console.error("Bulk upload error:", err);
     res.status(500).json({ message: "Server error during bulk upload" });
 
     if (req.file && req.file.path) {
-      fs.unlink(req.file.path, () => {});
+      fs.unlink(req.file.path, () => { });
     }
   }
 };

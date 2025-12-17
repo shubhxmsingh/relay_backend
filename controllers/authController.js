@@ -34,7 +34,7 @@ const buildCookieOptions = (overrides = {}) => {
   const base = {
     httpOnly: true,
     secure,
-    sameSite: secure ? "Strict" : "Lax",
+    sameSite: secure ? "None" : "Lax",
     path: "/",
     domain,
   };
@@ -377,13 +377,32 @@ const me = (req, res) => {
   }
 };
 
+// const logout = async (req, res) => {
+//   try {
+//     // Clear the HTTP-only cookie
+//     res.clearCookie("token", buildCookieOptions());
+
+//     res.json({ message: "Logged out successfully" });
+//   } catch (error) {
+//     console.error("Error in logout:", error);
+//     res.status(500).json({ message: "Internal server error" });
+//   }
+// };
+
 // Logout user
 const logout = async (req, res) => {
   try {
-    // Clear the HTTP-only cookie
-    res.clearCookie("token", buildCookieOptions());
+    const cookieOptions = buildCookieOptions()
 
-    res.json({ message: "Logged out successfully" });
+    res.clearCookie("token", cookieOptions);
+
+    res.cookie("token", "", {
+      ...cookieOptions,
+      expires: new Date(0),
+      maxAge: 0,
+    });
+
+    res.status(200).json({ message: "Logged out successfully" });
   } catch (error) {
     console.error("Error in logout:", error);
     res.status(500).json({ message: "Internal server error" });
@@ -557,15 +576,17 @@ const googleCallback = async (req, res) => {
       ? new Date(Date.now() + tokens.expires_in * 1000)
       : new Date(Date.now() + 3600 * 1000); // Default 1 hour if expires_in not provided
 
-    await SUser.update(
-      {
-        google_id: userInfo.data.id,
-        google_access_token: tokens.access_token,
-        google_refresh_token: tokens.refresh_token,
-        google_token_expires_at: expiresAt,
-      },
-      { where: { id: user.id } }
-    );
+    const updateData = {
+      google_id: userInfo.data.id,
+      google_access_token: tokens.access_token,
+      google_token_expires_at: expiresAt,
+    }
+
+    if (tokens.refresh_token) {
+      updateData.google_refresh_token = tokens.refresh_token;
+    }
+
+    await SUser.update(updateData, { where: { id: user.id } });
 
     // Generate JWT token
     const token = signToken(

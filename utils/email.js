@@ -105,14 +105,13 @@ function renderTaskAssignmentEmail(vars) {
                             <td valign="middle" style="padding-right:10px;">
                               <span style="font-family:Arial, Helvetica, sans-serif; font-size:18px; font-weight:700; color:#0a0a0a; white-space:nowrap; display:inline-block;">${companyName}</span>
                             </td>
-                            ${
-                              logoSrc
-                                ? `
+                            ${logoSrc
+      ? `
                             <td valign="middle">
                               <img src="${logoSrc}" height="36" alt="${companyName}" style="display:block; border:0; height:36px; width:auto; max-width:160px;">
                             </td>`
-                                : ""
-                            }
+      : ""
+    }
                           </tr>
                         </table>
                       </a>
@@ -152,9 +151,8 @@ function renderTaskAssignmentEmail(vars) {
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Date of Assignment</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${assignedDate}</td>
                         </tr>
-                        ${
-                          isGroupAssignment
-                            ? `
+                        ${isGroupAssignment
+      ? `
                         <tr>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0;">Group Assignment</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: <strong>${groupName}</strong></td>
@@ -164,8 +162,8 @@ function renderTaskAssignmentEmail(vars) {
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${groupMembers}</td>
                         </tr>
                         `
-                            : ""
-                        }
+      : ""
+    }
                         <tr>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#111827; padding:6px 0; vertical-align:top;">Summary</td>
                           <td style="font-family:Arial, Helvetica, sans-serif; font-size:14px; color:#374151; padding:6px 0;">: ${taskSummary}</td>
@@ -212,80 +210,84 @@ async function sendOTPEmail(to, otp) {
 }
 
 async function sendTaskAssignmentEmail(to, taskDetails, sender = {}) {
-  const {
-    taskName,
-    targetDate,
-    assignedBy,
-    assignedDate,
-    employeeName = "",
-    taskSummary = "",
-    priority = "Normal",
-    department = "",
-    references = "",
-    isGroupAssignment = false,
-    groupName = "",
-    groupMembers = "",
-  } = taskDetails;
+  try {
+    const {
+      taskName,
+      targetDate,
+      assignedBy,
+      assignedDate,
+      employeeName = "",
+      taskSummary = "",
+      priority = "Normal",
+      department = "",
+      references = "",
+      isGroupAssignment = false,
+      groupName = "",
+      groupMembers = "",
+    } = taskDetails;
 
-  const fromName = sender.fromName || assignedBy || "RELAY";
-  const fromEmail = process.env.GMAIL_USER; // must be authenticated account
-  const replyTo = sender.fromEmail || undefined;
+    const fromName = sender.fromName || assignedBy || "RELAY";
+    const fromEmail = process.env.GMAIL_USER; // must be authenticated account
+    const replyTo = sender.fromEmail || undefined;
 
-  const appUrl = process.env.FRONTEND_URL || "http://localhost:3000";
-  const taskUrl = `${appUrl}/task`;
-  const companyName = process.env.COMPANY_NAME || "RELAY";
-  const productName = process.env.PRODUCT_NAME || "RELAY";
-  const logoUrl = process.env.COMPANY_LOGO_URL || "";
-  const logoPath = process.env.COMPANY_LOGO_PATH || "";
-  const supportEmail = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER;
-  const companyAddress = process.env.COMPANY_ADDRESS || "";
-  const year = new Date().getFullYear();
+    const appUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+    const taskUrl = `${appUrl}/task`;
+    const companyName = process.env.COMPANY_NAME || "RELAY";
+    const productName = process.env.PRODUCT_NAME || "RELAY";
+    const logoUrl = process.env.COMPANY_LOGO_URL || "";
+    const logoPath = process.env.COMPANY_LOGO_PATH || "";
+    const supportEmail = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER;
+    const companyAddress = process.env.COMPANY_ADDRESS || "";
+    const year = new Date().getFullYear();
 
-  // Choose logo source: prefer CID if local file provided
-  const useCid = !!logoPath;
-  const logoCid = useCid ? "relaylogo@relay" : undefined;
-  const logoSrc = useCid ? `cid:${logoCid}` : logoUrl || "";
+    // Choose logo source: prefer CID if local file provided
+    const useCid = !!logoPath;
+    const logoCid = useCid ? "relaylogo@relay" : undefined;
+    const logoSrc = useCid ? `cid:${logoCid}` : logoUrl || "";
 
-  const html = renderTaskAssignmentEmail({
-    appUrl,
-    companyName,
-    productName,
-    logoSrc,
-    employeeName,
-    taskName,
-    targetDate,
-    priority: formatPriorityLabel(priority),
-    assignedBy,
-    assignedDate,
-    taskSummary,
-    taskUrl,
-    supportEmail,
-    department,
-    references,
-    year,
-    companyAddress,
-    isGroupAssignment,
-    groupName,
-    groupMembers,
-  });
+    const html = renderTaskAssignmentEmail({
+      appUrl,
+      companyName,
+      productName,
+      logoSrc,
+      employeeName,
+      taskName,
+      targetDate,
+      priority: formatPriorityLabel(priority),
+      assignedBy,
+      assignedDate,
+      taskSummary,
+      taskUrl,
+      supportEmail,
+      department,
+      references,
+      year,
+      companyAddress,
+      isGroupAssignment,
+      groupName,
+      groupMembers,
+    });
 
-  const mailOptions = {
-    from: `${fromName} <${fromEmail}>`,
-    to,
-    replyTo,
-    subject: `New Task Assigned: ${taskName}`,
-    html,
-    attachments: useCid
-      ? [
+    const mailOptions = {
+      from: `${fromName} <${fromEmail}>`,
+      to,
+      replyTo,
+      subject: `New Task Assigned: ${taskName}`,
+      html,
+      attachments: useCid
+        ? [
           {
             filename: "relay.png",
             path: logoPath,
             cid: logoCid,
           },
         ]
-      : undefined,
-  };
-  await transporter.sendMail(mailOptions);
+        : undefined,
+    };
+    return await transporter.sendMail(mailOptions);
+  } catch (err) {
+    console.log("sendTaskAssignmentEmail error: ", err);
+  }
 }
 
 module.exports = { sendOTPEmail, sendTaskAssignmentEmail };

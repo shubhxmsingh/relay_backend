@@ -124,8 +124,8 @@ class GoogleService {
         end: {
           dateTime: taskData.target_date
             ? new Date(
-                new Date(taskData.target_date).getTime() + 60 * 60 * 1000
-              ).toISOString()
+              new Date(taskData.target_date).getTime() + 60 * 60 * 1000
+            ).toISOString()
             : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
           timeZone: "UTC",
         },
@@ -202,23 +202,18 @@ class GoogleService {
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
                     <h2 style="color: #333;">New Task Assigned</h2>
                     <p><strong>Task:</strong> ${taskData.title}</p>
-                    <p><strong>Description:</strong> ${
-                      taskData.description || "No description provided"
-                    }</p>
-                    <p><strong>Type:</strong> ${
-                      taskData.priority || taskData.TaskType || "Not specified"
-                    }</p>
-                    <p><strong>Project:</strong> ${
-                      taskData.project || "Not specified"
-                    }</p>
-                    <p><strong>Target Date:</strong> ${
-                      taskData.target_date
-                        ? new Date(taskData.target_date).toLocaleDateString()
-                        : "Not specified"
-                    }</p>
-                    <p><strong>Status:</strong> ${
-                      taskData.status || "Pending"
-                    }</p>
+                    <p><strong>Description:</strong> ${taskData.description || "No description provided"
+        }</p>
+                    <p><strong>Type:</strong> ${taskData.priority || taskData.TaskType || "Not specified"
+        }</p>
+                    <p><strong>Project:</strong> ${taskData.project || "Not specified"
+        }</p>
+                    <p><strong>Target Date:</strong> ${taskData.target_date
+          ? new Date(taskData.target_date).toLocaleDateString()
+          : "Not specified"
+        }</p>
+                    <p><strong>Status:</strong> ${taskData.status || "Pending"
+        }</p>
                     <br>
                             <p>Please log in to your RELAY platform to view and manage this task.</p>
         <p>Best regards,<br>RELAY Team</p>
@@ -228,10 +223,10 @@ class GoogleService {
       const message = {
         raw: Buffer.from(
           `To: ${recipientEmail}\r\n` +
-            `Subject: New Task Assigned: ${taskData.title}\r\n` +
-            `Content-Type: text/html; charset=utf-8\r\n` +
-            `\r\n` +
-            emailContent
+          `Subject: New Task Assigned: ${taskData.title}\r\n` +
+          `Content-Type: text/html; charset=utf-8\r\n` +
+          `\r\n` +
+          emailContent
         )
           .toString("base64")
           .replace(/\+/g, "-")
@@ -601,8 +596,8 @@ class GoogleService {
         end: {
           dateTime: taskData.target_date
             ? new Date(
-                new Date(taskData.target_date).getTime() + 60 * 60 * 1000
-              ).toISOString()
+              new Date(taskData.target_date).getTime() + 60 * 60 * 1000
+            ).toISOString()
             : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
           timeZone: "UTC",
         },
@@ -643,10 +638,10 @@ class GoogleService {
       });
       const userTokens = user
         ? {
-            google_access_token: user.google_access_token,
-            google_refresh_token: user.google_refresh_token,
-            google_token_expires_at: user.google_token_expires_at,
-          }
+          google_access_token: user.google_access_token,
+          google_refresh_token: user.google_refresh_token,
+          google_token_expires_at: user.google_token_expires_at,
+        }
         : null;
 
       if (!userTokens || !userTokens.google_access_token) {

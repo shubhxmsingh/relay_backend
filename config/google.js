@@ -26,8 +26,7 @@ const oauth2Client = new OAuth2Client(
 const getAuthUrl = () => {
     return oauth2Client.generateAuthUrl({
         access_type: 'offline',
-        scope: SCOPES,
-        prompt: 'consent' // Force consent screen to get refresh token
+        scope: SCOPES
     });
 };
 

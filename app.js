@@ -29,7 +29,8 @@ app.use(
     exposedHeaders: ["Set-Cookie"],
   })
 );
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "40mb" }));
+app.use(express.urlencoded({ limit: "40mb", extended: true }));
 app.use(cookieParser());
 try {
   const helmet = require("helmet");

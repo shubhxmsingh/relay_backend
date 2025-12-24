@@ -370,7 +370,7 @@ async function createNextRecurrence(yesno) {
       canonicalFrequency,
       selectedDayIndexes
     );
-    
+
     if (!nextDate) {
       return null;
     }
@@ -404,9 +404,9 @@ async function createNextRecurrence(yesno) {
       isRecurring: isRecurringFrequency(canonicalFrequency),
       planningStatus: 'pending', // Reset to pending for next cycle
       executionStatus: 'pending',
-      // Times reset to null for re-planning
-      plannedFromTime: null,
-      plannedToTime: null,
+      // Copy planned times from the previous occurrence
+      plannedFromTime: yesno?.plannedFromTime,
+      plannedToTime: yesno?.plannedToTime,
       actualSubject: null,
       actualFromTime: null,
       actualToTime: null,
@@ -561,9 +561,9 @@ async function ensureRecurringOccurrences() {
       const templateSelectedDays = deserializeSelectedDays(template.customDays);
       const serializedTemplateDays = serializeSelectedDays(templateSelectedDays);
 
-  const lookaheadLimit = new Date(today);
-  const lookaheadDays = getLookaheadDaysForFrequency(frequency);
-  lookaheadLimit.setDate(lookaheadLimit.getDate() + lookaheadDays);
+      const lookaheadLimit = new Date(today);
+      const lookaheadDays = getLookaheadDaysForFrequency(frequency);
+      lookaheadLimit.setDate(lookaheadLimit.getDate() + lookaheadDays);
 
       const recurrenceGroupKey = template.recurrenceGroupId;
       if (!recurrenceGroupKey) {
@@ -640,8 +640,8 @@ async function ensureRecurringOccurrences() {
           isArchived: false,
           planningStatus: 'pending',
           executionStatus: 'pending',
-          plannedFromTime: null,
-          plannedToTime: null,
+          plannedFromTime: template?.plannedFromTime,
+          plannedToTime: template?.plannedToTime,
           actualSubject: null,
           actualFromTime: null,
           actualToTime: null,
@@ -847,7 +847,7 @@ exports.list = async (req, res) => {
         ['createdAt', 'DESC'],
       ],
     });
-    
+
     res.status(200).json({
       success: true,
       message: 'Yes/No list fetched successfully',
@@ -1067,7 +1067,7 @@ exports.update = async (req, res) => {
         [Op.or]: activeChecklistClause,
       },
     });
-    
+
     if (!yesno) {
       return res.status(404).json({
         success: false,
@@ -1558,7 +1558,7 @@ exports.bulkUpload = async (req, res) => {
 exports.downloadSampleSheet = (req, res) => {
   try {
     const XLSX = require('xlsx');
-    
+
     const sampleData = [
       {
         name: 'Daily Store Walk Checklist',
@@ -1622,7 +1622,7 @@ exports.downloadSampleSheet = (req, res) => {
 exports.exportData = async (req, res) => {
   try {
     const XLSX = require('xlsx');
-    
+
     // Fetch all Yes/No items for the current user
     const userId = resolveUserId(req);
     if (!userId) {
@@ -1670,14 +1670,14 @@ exports.exportData = async (req, res) => {
       'Marks/Remarks': item.marks || '-',
       'Yes Status': item.yesStatus ? 'Yes' : 'No',
       'No Status': item.noStatus ? 'Yes' : 'No',
-      'Occurrence Date': item.occurrenceDate 
+      'Occurrence Date': item.occurrenceDate
         ? new Date(item.occurrenceDate).toISOString().split('T')[0]
         : '-',
       'Is Recurring': item.isRecurring ? 'Yes' : 'No',
-      'Created At': item.createdAt 
+      'Created At': item.createdAt
         ? new Date(item.createdAt).toLocaleString('en-IN')
         : '-',
-      'Updated At': item.updatedAt 
+      'Updated At': item.updatedAt
         ? new Date(item.updatedAt).toLocaleString('en-IN')
         : '-',
     }));

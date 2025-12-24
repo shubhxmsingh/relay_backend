@@ -50,9 +50,18 @@ const allowedMime = new Set([
   "image/png",
   "image/jpeg",
   "image/jpg",
+  "image/gif",
+  "image/webp",
+  // Video formats
+  "video/mp4",
+  "video/mpeg",
+  "video/webm",
+  "video/quicktime",
   // Archives for bundled collateral
   "application/zip",
   "application/x-zip-compressed",
+  "application/x-7z-compressed",
+  "application/x-rar-compressed",
 ]);
 
 function fileFilter(req, file, cb) {

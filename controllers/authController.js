@@ -600,7 +600,7 @@ const googleCallback = async (req, res) => {
         department_id: user.department_id,
         ContactNo: user.contact_no,
       },
-      { expiresIn: "1h" }
+      { expiresIn: "30d" }
     );
 
     // Set JWT as HTTP-only cookie and redirect
